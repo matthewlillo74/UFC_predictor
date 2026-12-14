@@ -2,10 +2,13 @@
 
 Usage:
     python scripts/repair_event_results.py --event-id 785
-    python scripts/repair_event_results.py --event-id 785 --apply
+    python scripts/repair_event_results.py --event-id 785 --remove-stale
+    python scripts/repair_event_results.py --event-id 785 --remove-stale --apply
+    python scripts/repair_event_results.py --event-id 800 --rebuild-unresolved --apply
 
 The default is a dry run. It refuses to apply anything unless every scraped
-fight matches exactly one existing Fight row for the selected event.
+fight matches exactly one existing Fight row for the selected event. Stale
+unresolved rows are only removed when --remove-stale is explicitly supplied.
 """
 
 import argparse
@@ -17,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from loguru import logger
 
 from src.database import Event, Fight, Fighter, Prediction, get_session, init_db
-from src.ingestion.data_loader import normalize_name
+from src.ingestion.data_loader import normalize_name, _load_fight
 from src.ingestion.fight_scraper import get_event_fights
 
 
@@ -114,12 +117,57 @@ def _result_values(fight: Fight, fd: dict, live_a_id: int, live_b_id: int) -> di
     }
 
 
+def rebuild_unresolved_event(session, event: Event, apply: bool) -> int:
+    """Replace an entirely unresolved placeholder card with the live card.
+
+    This is deliberately separate from normal reconciliation: it is only safe
+    when every existing fight is unresolved, because the old rows may represent
+    an outdated pre-event matchup list rather than the fights that happened.
+    """
+    scraped = get_event_fights(event.url)
+    existing = session.query(Fight).filter_by(event_id=event.id).all()
+    resolved = [fight for fight in existing if fight.winner_id is not None or fight.finish_round is not None]
+    if resolved:
+        logger.error(
+            f"Refusing --rebuild-unresolved for Event {event.id}: "
+            f"{len(resolved)} fight(s) already have results"
+        )
+        session.rollback()
+        return 1
+    logger.info(
+        f"Verified live card has {len(scraped)} fights; event currently has "
+        f"{len(existing)} unresolved placeholder rows"
+    )
+    if not apply:
+        session.rollback()
+        logger.info("Dry run only: use --apply to rebuild the unresolved event")
+        return 0
+
+    for fight in existing:
+        prediction = session.query(Prediction).filter_by(fight_id=fight.id).first()
+        if prediction:
+            session.delete(prediction)
+        session.delete(fight)
+    session.flush()
+
+    elo_ratings = {}
+    for fight_data in scraped:
+        _load_fight(session, event, fight_data, elo_ratings)
+    session.commit()
+    logger.success(f"Rebuilt Event {event.id} with {len(scraped)} verified live fights")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--event-id", type=int, required=True)
     parser.add_argument("--apply", action="store_true", help="Commit the verified repair")
     parser.add_argument("--allow-replacements", action="store_true",
                         help="Allow one verified unresolved opponent replacement")
+    parser.add_argument("--remove-stale", action="store_true",
+                        help="Allow removal of unresolved DB fights absent from the live card")
+    parser.add_argument("--rebuild-unresolved", action="store_true",
+                        help="Replace an entirely unresolved placeholder card from the live page")
     args = parser.parse_args()
 
     init_db()
@@ -130,6 +178,11 @@ def main() -> int:
         session.close()
         return 1
 
+    if args.rebuild_unresolved:
+        result = rebuild_unresolved_event(session, event, args.apply)
+        session.close()
+        return result
+
     matches, problems = reconcile_event(session, event, args.allow_replacements)
     if problems:
         for problem in problems:
@@ -138,6 +191,25 @@ def main() -> int:
         session.close()
         return 1
 
+    matched_ids = {match["fight"].id for match in matches}
+    stale_rows = [
+        fight for fight in session.query(Fight).filter_by(event_id=event.id).all()
+        if fight.id not in matched_ids
+        and fight.winner_id is None
+        and fight.finish_round is None
+    ]
+    if stale_rows and not args.remove_stale:
+        ids = ", ".join(str(fight.id) for fight in stale_rows)
+        problems.append(
+            f"Found unresolved DB fight row(s) absent from the live card (fight_ids: {ids}); "
+            "rerun with --remove-stale only after reviewing the dry run"
+        )
+    for fight in stale_rows:
+        logger.warning(
+            f"Stale unresolved Fight {fight.id}: {fight.fighter_a_id} vs {fight.fighter_b_id} "
+            "is absent from the verified live card"
+        )
+
     changes = []
     for match in matches:
         fight = match["fight"]
@@ -145,7 +217,11 @@ def main() -> int:
         live_a = match["live_a"]
         live_b = match["live_b"]
         if fight.winner_id is not None or fight.finish_round is not None:
-            problems.append(f"Refusing to overwrite already-resolved Fight {fight.id}")
+            # A repair run reconciles the complete live card, but most rows in
+            # a partially broken event are already correct. Verify those rows
+            # through reconcile_event() and leave them untouched; only repair
+            # genuinely unresolved fights below.
+            logger.debug(f"Fight {fight.id} is already resolved; leaving it unchanged")
             continue
         if match["replacement"]:
             stale_prediction = session.query(Prediction).filter_by(fight_id=fight.id).first()
@@ -176,6 +252,13 @@ def main() -> int:
         return 1
 
     if args.apply:
+        for fight in stale_rows:
+            stale_prediction = session.query(Prediction).filter_by(fight_id=fight.id).first()
+            if stale_prediction:
+                session.delete(stale_prediction)
+                logger.info(f"Removing prediction for stale Fight {fight.id}")
+            session.delete(fight)
+            logger.info(f"Removed stale Fight {fight.id}")
         for fight, values in changes:
             for key, value in values.items():
                 setattr(fight, key, value)

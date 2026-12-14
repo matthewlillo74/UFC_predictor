@@ -1642,3 +1642,28 @@ rebases and fail the job if all attempts fail instead of silently reporting succ
 **Verified:** All workflow diffs pass `git diff --check`. The repository has no
 `actionlint` or `yamllint` executable installed, so the workflows still need a GitHub
 Actions run (or a local actionlint installation) for full platform-specific validation.
+
+---
+
+## 2026-12-13 — Repaired incomplete historical events
+
+**What:** The remote automated data merge revealed 9 historical events with unresolved
+fights. The existing repair utility incorrectly rejected partially repaired events because
+it tried to overwrite already-resolved rows. Updated
+[`repair_event_results.py`](scripts/repair_event_results.py) to verify resolved rows and
+modify only unresolved data. Added an explicit `--remove-stale` mode for unresolved
+placeholder fights absent from the verified live card, and a separate
+`--rebuild-unresolved` mode for an event whose entire card is still unresolved.
+
+Applied verified repairs to events 785, 787, 788, 791, 792, 796, 797, and 798 by removing
+one stale pre-replacement fight from each. Rebuilt event 800 from its 14 live UFCStats
+fights because all 14 database rows represented an outdated placeholder card. Predictions
+attached to removed placeholder fights were deleted rather than carried over to different
+matchups.
+
+**Backup:** `data/backups/ufc_predictor.db.before-stale-repair-20261213`.
+
+**Verified:** UFCStats returned complete cards for all repairs, the data-integrity check
+now passes with zero duplicate or unresolved fights, and the repair script compiles. Event
+800 prediction history needs a separate reconstruction/evaluation pass because its old
+predictions belonged to invalid placeholder fight rows.
