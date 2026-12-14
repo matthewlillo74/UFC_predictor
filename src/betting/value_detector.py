@@ -52,6 +52,28 @@ def prob_to_american(prob: float) -> int:
         return round((1 - prob) / prob * 100)
 
 
+def kelly_fraction(
+    model_prob: float,
+    american_odds: int,
+    *,
+    fraction: float = 0.25,
+    max_fraction: float = 0.02,
+) -> float:
+    """Return a conservative fractional-Kelly bankroll percentage.
+
+    The cap is intentional: model probabilities and UFC odds are uncertain,
+    so full Kelly would make estimation error dangerously expensive.
+    Returns zero when the wager has no positive expected value.
+    """
+    if not 0 < model_prob < 1:
+        raise ValueError("model_prob must be between 0 and 1")
+    if fraction <= 0 or max_fraction < 0:
+        raise ValueError("fraction must be positive and max_fraction non-negative")
+    profit_per_unit = american_odds / 100 if american_odds > 0 else 100 / abs(american_odds)
+    full_kelly = (profit_per_unit * model_prob - (1 - model_prob)) / profit_per_unit
+    return round(min(max(0.0, full_kelly * fraction), max_fraction), 6)
+
+
 def remove_vig(prob_a: float, prob_b: float) -> tuple[float, float]:
     """
     Remove the sportsbook's vig (juice) from implied probabilities.
@@ -288,4 +310,11 @@ def analyze_fight_value(
         "rlm":           rlm,
         # Summary flag
         "has_value":     best_value is not None,
+        "recommended_bankroll_fraction": (
+            kelly_fraction(model_prob_a, odds_a)
+            if value_a["is_value"] and best_value == fighter_a_name
+            else kelly_fraction(model_prob_b, odds_b)
+            if value_b["is_value"] and best_value == fighter_b_name
+            else 0.0
+        ),
     }

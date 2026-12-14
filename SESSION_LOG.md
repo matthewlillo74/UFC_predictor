@@ -1683,3 +1683,31 @@ requests.
 
 **Verified:** 16 unit tests pass, compilation passes, all workflow YAML parses, the new
 repair sweep finds zero incomplete events, and the data-integrity check remains clean.
+
+---
+
+## 2026-12-13 — Added rolling evaluation baseline and backup hygiene
+
+**What:** Added [rolling.py](src/evaluation/rolling.py) and
+[`rolling_evaluation.py`](scripts/rolling_evaluation.py) for expanding-window,
+chronological evaluation without future-data leakage. Added tests for chronological
+splits and insufficient-history rejection. Updated [`.gitignore`](.gitignore) to exclude
+local database backups.
+
+**Verified:** A two-fold smoke run (1,000-fight minimum history, 100-fight test blocks)
+scored 54.0% and 59.0% accuracy, with mean log loss 0.6975 and mean Brier score 0.2499.
+This is the baseline to beat; it is more conservative than the stored-prediction summary
+and should govern future betting decisions.
+
+---
+
+## 2026-12-13 — Added conservative bankroll sizing
+
+**What:** Added fractional-Kelly sizing to
+[`value_detector.py`](src/betting/value_detector.py). Value recommendations now include a
+bankroll fraction based on model probability and American odds, using one-quarter Kelly
+with a hard 2% maximum cap and zero sizing for negative expected value. Added regression
+coverage for positive-value and negative-value examples.
+
+**Verified:** 19 unit tests pass, compilation passes, and a sample analysis returns no
+bankroll recommendation when the model edge is below the configured threshold.

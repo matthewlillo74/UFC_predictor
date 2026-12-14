@@ -18,6 +18,7 @@ build/
 # Data (raw scraped data and DB — too large for git)
 data/raw/
 data/ufc_predictor.db
+data/backups/
 
 # Saved models — committed separately or rebuilt on deploy
 models_saved/
