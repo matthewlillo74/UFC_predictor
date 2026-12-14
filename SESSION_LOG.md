@@ -7,6 +7,23 @@ Format per entry: date, one-line summary, files touched, why, verification statu
 
 ---
 
+## 2026-12-14 — Reworked dashboard for fighter decision support
+
+**What:** Improved [`dashboard/app.py`](dashboard/app.py)'s Fighter Matchup Tool so
+fighter profile facts are visible before prediction output: age, record, height, reach,
+stance, nationality, UFC fight count, and days since the last fight. The comparison now
+also includes age and layoff in the stat table, records the stats snapshot cutoff date,
+and adds finish time to the recent-fight history table.
+
+Simplified the visible navigation to Upcoming Event, Fighter Matchup, Value Bets, and
+Performance. Hid the approximate Props, Parlays, and Elo Leaderboard pages from the main
+navigation because they were lower-confidence decision aids. Removed the external,
+on-demand AI narrative button so the dashboard stays focused on stored model factors,
+fighter history, and sportsbook context without an extra API dependency or cost.
+
+**Verified:** Dashboard Python compilation passed, all 32 unit tests passed, and
+`git diff --check` passed. No database schema or model behavior changed.
+
 ## 2026-12-14 — Added an independent workflow watchdog for unattended operation
 
 **What:** Added [`workflow_watchdog.yml`](.github/workflows/workflow_watchdog.yml), a

@@ -148,71 +148,6 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# ── AI Summary ───────────────────────────────────────────────────────────────
-
-def generate_ai_summary(pred_dict: dict, odds_data: dict = None) -> str:
-    """
-    Call Claude API to generate a plain-English fight analysis.
-    Only called on-demand (button press) to control costs (~$0.001/call).
-    """
-    import json, requests
-
-    fa = pred_dict["fighter_a"]
-    fb = pred_dict["fighter_b"]
-    prob_a = pred_dict["prob_fighter_a"]
-    prob_b = pred_dict["prob_fighter_b"]
-    winner = pred_dict["predicted_winner"]
-    methods = pred_dict.get("method_probabilities", {})
-    rounds = pred_dict.get("round_probabilities", {})
-    explanation = pred_dict.get("explanation", {})
-    factors_a = explanation.get(f"factors_favoring_{fa}", [])
-    factors_b = explanation.get(f"factors_favoring_{fb}", [])
-
-    odds_context = ""
-    if odds_data:
-        raw_a = odds_data.get("odds_a", 0)
-        raw_b = odds_data.get("odds_b", 0)
-        fair_a = odds_data.get("fair_prob_a", 0.5)
-        edge_a = prob_a - fair_a
-        odds_context = f"""
-Sportsbook odds: {fa} ({'+' if raw_a > 0 else ''}{raw_a}) vs {fb} ({'+' if raw_b > 0 else ''}{raw_b})
-Market implied probabilities: {fa} {fair_a:.0%} / {fb} {1-fair_a:.0%}
-Model vs market edge for {fa}: {edge_a:+.0%}
-"""
-
-    prompt = f"""You are an MMA analyst. Explain in 3 concise sentences why the prediction model favors {winner} in this fight. Be specific about the key factors driving the prediction. Do NOT just restate the numbers — explain what they mean about fighting style, physical advantages, and momentum.
-
-FIGHT: {fa} vs {fb}
-Model probabilities: {fa} {prob_a:.0%} / {fb} {prob_b:.0%}
-Predicted winner: {winner}
-Method: KO/TKO {methods.get('ko_tko',0):.0%} / Submission {methods.get('submission',0):.0%} / Decision {methods.get('decision',0):.0%}
-Round: Under 2.5 {rounds.get('under_2_5',0):.0%} / Over 2.5 {rounds.get('over_2_5',0):.0%}
-
-Key factors favoring {fa}: {', '.join(factors_a[:4]) if factors_a else 'none significant'}
-Key factors favoring {fb}: {', '.join(factors_b[:4]) if factors_b else 'none significant'}
-{odds_context}
-
-Write 3 sentences max. Be direct and analytical. Mention if there is betting value or an upset angle."""
-
-    try:
-        resp = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"Content-Type": "application/json"},
-            json={
-                "model": "claude-sonnet-4-20250514",
-                "max_tokens": 200,
-                "messages": [{"role": "user", "content": prompt}]
-            },
-            timeout=15,
-        )
-        data = resp.json()
-        if data.get("content"):
-            return data["content"][0]["text"].strip()
-        return f"API error: {data.get('error', {}).get('message', 'unknown')}"
-    except Exception as e:
-        return f"Could not generate summary: {e}"
-
-
 # ── Data loading ──────────────────────────────────────────────────────────────
 
 @st.cache_resource
@@ -311,6 +246,47 @@ def run_live_prediction(fighter_a_name: str, fighter_b_name: str, session):
     predictor = UFCPredictor()
     predictor.load()
     return predictor.predict(features, fa.name, fb.name, weight_class=fa.weight_class)
+
+
+def _fighter_age(fighter, as_of=None):
+    """Return a display-ready age without inventing one when DOB is missing."""
+    if not fighter or not fighter.date_of_birth:
+        return "N/A"
+    as_of = as_of or datetime.utcnow()
+    return f"{((as_of - fighter.date_of_birth).days / 365.25):.1f}"
+
+
+def _fighter_height(height_cm):
+    """Format centimeters as the feet/inches display most MMA fans use."""
+    if not height_cm:
+        return "N/A"
+    total_inches = round(height_cm / 2.54)
+    return f"{total_inches // 12}'{total_inches % 12}\""
+
+
+def _fighter_profile_rows(fighter, stats=None, as_of=None):
+    """Build the compact profile facts shown beside a matchup."""
+    return [
+        ("Age", _fighter_age(fighter, as_of)),
+        ("Record", f"{fighter.wins or 0}-{fighter.losses or 0}-{fighter.draws or 0}"),
+        ("Height", _fighter_height(fighter.height_cm)),
+        ("Reach", f"{fighter.reach_cm / 2.54:.1f} in" if fighter.reach_cm else "N/A"),
+        ("Stance", fighter.stance or "N/A"),
+        ("Nationality", fighter.nationality or "N/A"),
+        ("UFC fights", str(stats.ufc_fights or 0) if stats else "N/A"),
+        ("Last fight", f"{stats.days_since_last_fight} days ago" if stats and stats.days_since_last_fight is not None else "N/A"),
+    ]
+
+
+def _render_fighter_profile(fighter, stats, as_of=None):
+    """Render facts a user can quickly compare before reading the model output."""
+    st.markdown(f"#### {fighter.name}")
+    for label, value in _fighter_profile_rows(fighter, stats, as_of):
+        st.markdown(
+            f"<div class='factor-row'><span style='color:#aaa'>{label}</span>"
+            f"<span style='font-weight:600'>{value}</span></div>",
+            unsafe_allow_html=True,
+        )
 
 
 # ── Components ────────────────────────────────────────────────────────────────
@@ -443,20 +419,6 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
         summary = f"Model {confidence_word} favors **{winner_name}** ({winner_prob:.0%}) via {method_label}{ending_str}."
         st.markdown(f"*{summary}*")
         st.markdown("")
-
-        # AI Narrative button — calls Claude API on demand (costs ~$0.001 per fight)
-        ai_key = f"ai_{fa}_{fb}"
-        col_sum, col_ai = st.columns([6, 2])
-        with col_ai:
-            if st.button("🤖 AI Analysis", key=f"btn_{ai_key}"):
-                st.session_state[ai_key] = None  # trigger generation
-
-        if ai_key in st.session_state:
-            if st.session_state[ai_key] is None:
-                with st.spinner("Generating analysis..."):
-                    st.session_state[ai_key] = generate_ai_summary(pred_dict, odds_data)
-            if st.session_state[ai_key]:
-                st.info(st.session_state[ai_key])
 
         # Method + round breakdown
         col_m, col_r = st.columns(2)
@@ -671,6 +633,27 @@ def page_fighter_compare(session):
                                index=fighter_names.index("Charles Oliveira") if "Charles Oliveira" in fighter_names else 1,
                                key="fb")
 
+    fa_obj = session.query(FighterModel).filter_by(name=fa_name).first()
+    fb_obj = session.query(FighterModel).filter_by(name=fb_name).first()
+
+    def latest_stats(fighter_id):
+        return (session.query(FighterStats)
+                .filter_by(fighter_id=fighter_id)
+                .order_by(FighterStats.as_of_date.desc(), FighterStats.id.desc())
+                .first())
+
+    stats_a = latest_stats(fa_obj.id) if fa_obj else None
+    stats_b = latest_stats(fb_obj.id) if fb_obj else None
+    st.markdown("### Fighter profiles")
+    st.caption("Quick context for your own judgment. These profile facts are not additional model inputs.")
+    profile_a, profile_b = st.columns(2)
+    with profile_a:
+        if fa_obj:
+            _render_fighter_profile(fa_obj, stats_a)
+    with profile_b:
+        if fb_obj:
+            _render_fighter_profile(fb_obj, stats_b)
+
     if st.button("🔮 Predict", type="primary", width="stretch"):
         if fa_name == fb_name:
             st.error("Select two different fighters")
@@ -684,9 +667,7 @@ def page_fighter_compare(session):
             render_fight_card(pred, weight_class="Simulated Matchup")
 
             # Elo comparison
-            from src.database import EloRating, Fighter as FM
-            fa_obj = session.query(FM).filter_by(name=fa_name).first()
-            fb_obj = session.query(FM).filter_by(name=fb_name).first()
+            from src.database import EloRating
 
             if fa_obj and fb_obj:
                 def get_elo(fid):
@@ -706,19 +687,13 @@ def page_fighter_compare(session):
                 # Read-only current snapshots: this gives the user context for
                 # their own judgment without feeding manual opinions back into
                 # model predictions or contaminating evaluation.
-                def latest_stats(fighter_id):
-                    return (session.query(FighterStats)
-                            .filter_by(fighter_id=fighter_id)
-                            .order_by(FighterStats.as_of_date.desc(), FighterStats.id.desc())
-                            .first())
-
-                stats_a = latest_stats(fa_obj.id)
-                stats_b = latest_stats(fb_obj.id)
                 st.markdown("### Fighter statistics (latest stored snapshot)")
                 stat_rows = []
                 stat_specs = [
                     ("Record", lambda s, f: f"{s.wins or 0}-{s.losses or 0}-{s.draws or 0}"),
                     ("UFC fights", lambda s, f: s.ufc_fights or 0),
+                    ("Age", lambda s, f: _fighter_age(f)),
+                    ("Layoff", lambda s, f: f"{s.days_since_last_fight} days" if s.days_since_last_fight is not None else "N/A"),
                     ("Win rate", lambda s, f: f"{(s.win_rate or 0):.1%}"),
                     ("Recent win rate", lambda s, f: f"{(s.recent_win_rate or 0):.1%}"),
                     ("Win streak", lambda s, f: s.win_streak or 0),
@@ -741,9 +716,11 @@ def page_fighter_compare(session):
                     })
                 st.dataframe(pd.DataFrame(stat_rows), hide_index=True, width="stretch")
 
+                cutoff_dates = [s.as_of_date for s in (stats_a, stats_b) if s and s.as_of_date]
+                cutoff = max(cutoff_dates).date().isoformat() if cutoff_dates else "unknown"
                 st.caption(
-                    "These are the latest stored database snapshots. They are informational only; "
-                    "your judgment is not recorded as a model feature or evaluation result."
+                    f"Stats snapshot through {cutoff}. Informational only; your judgment is not "
+                    "recorded as a model feature or evaluation result."
                 )
 
                 st.markdown("### Recent completed fights")
@@ -770,6 +747,7 @@ def page_fighter_compare(session):
                             "Result": outcome,
                             "Method": fight.method or "",
                             "Round": fight.finish_round,
+                            "Time": fight.finish_time or "",
                             "Event": fight.event.name if fight.event else "",
                         })
                 if recent_rows:
@@ -1560,7 +1538,7 @@ def main():
 
         page = st.radio(
             "Navigation",
-            ["Upcoming Event", "⚡ Value Bets", "🎰 Parlays", "🎯 Props", "Fighter Matchup", "Performance", "Elo Leaderboard"],
+            ["Upcoming Event", "Fighter Matchup", "⚡ Value Bets", "Performance"],
             label_visibility="collapsed",
         )
 
