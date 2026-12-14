@@ -1813,3 +1813,25 @@ receiving a prior event's odds.
 
 **Verified:** Reconciliation is read-only; affected modules compile; `git diff --check`
 passes; and all 23 unit tests pass.
+
+---
+
+## 2026-12-13 — Recovered report-backed prediction history
+
+**What:** Added [`recover_predictions_from_reports.py`](scripts/recover_predictions_from_reports.py)
+with dry-run default and an explicit `--apply` mode. It parses winner, method, and
+round probabilities from archived prediction reports, combines them with outcome labels
+from `live_accuracy.csv`, and inserts only rows with an exact current event/fight row.
+It does not repair cross-event mismatches or create missing fights.
+
+Applied the guarded recovery for 107 predictions. A backup was created at
+`data/backups/ufc_predictor.db.before-prediction-recovery-20261213215556` before the
+transaction. The database now contains 353 predictions; only 3 CSV rows remain absent:
+Joshua Van vs Tatsuro Taira on UFC 328, Louie Sutherland vs Henrique Da Silva Lopes on
+Gamrot vs Salkilld, and Allan Nascimento vs Mitch Raposo on Kape vs Horiguchi. These
+remain unresolved because the archived report/event evidence is insufficient or the
+fight row itself is missing.
+
+**Verified:** Database integrity passes and all 26 unit tests pass. The recovery script
+was committed before applying the database change, and no cross-event or speculative
+rows were inserted.
