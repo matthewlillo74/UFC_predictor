@@ -264,24 +264,27 @@ def _fighter_height(height_cm):
     return f"{total_inches // 12}'{total_inches % 12}\""
 
 
-def _fighter_profile_rows(fighter, stats=None, as_of=None):
+def _fighter_profile_rows(fighter, stats=None, as_of=None, context=None):
     """Build the compact profile facts shown beside a matchup."""
+    record = context.get("record", "N/A") if context else f"{fighter.wins or 0}-{fighter.losses or 0}-{fighter.draws or 0}"
+    fight_count = context.get("fight_count") if context else None
+    last_fight = context.get("last_fight_days") if context else None
     return [
         ("Age", _fighter_age(fighter, as_of)),
-        ("Record", f"{fighter.wins or 0}-{fighter.losses or 0}-{fighter.draws or 0}"),
+        ("Record", record),
         ("Height", _fighter_height(fighter.height_cm)),
         ("Reach", f"{fighter.reach_cm / 2.54:.1f} in" if fighter.reach_cm else "N/A"),
         ("Stance", fighter.stance or "N/A"),
         ("Nationality", fighter.nationality or "N/A"),
-        ("UFC fights", str(stats.ufc_fights or 0) if stats else "N/A"),
-        ("Last fight", f"{stats.days_since_last_fight} days ago" if stats and stats.days_since_last_fight is not None else "N/A"),
+        ("UFC fights", str(fight_count) if fight_count is not None else "N/A"),
+        ("Last fight", f"{last_fight} days ago" if last_fight is not None else "N/A"),
     ]
 
 
-def _render_fighter_profile(fighter, stats, as_of=None):
+def _render_fighter_profile(fighter, stats, as_of=None, context=None):
     """Render facts a user can quickly compare before reading the model output."""
     st.markdown(f"#### {fighter.name}")
-    for label, value in _fighter_profile_rows(fighter, stats, as_of):
+    for label, value in _fighter_profile_rows(fighter, stats, as_of, context):
         st.markdown(
             f"<div class='factor-row'><span style='color:#aaa'>{label}</span>"
             f"<span style='font-weight:600'>{value}</span></div>",
@@ -298,13 +301,13 @@ def _fighter_context(session, fighter, as_of=None):
              .filter_by(fighter_id=fighter.id)
              .order_by(FighterStats.as_of_date.desc(), FighterStats.id.desc())
              .first())
-    recent = (session.query(Fight)
+    completed = (session.query(Fight)
               .filter(
                   ((Fight.fighter_a_id == fighter.id) | (Fight.fighter_b_id == fighter.id)),
                   Fight.finish_round.isnot(None),
               )
-              .order_by(Fight.fight_date.desc(), Fight.id.desc())
-              .limit(5).all())
+              .order_by(Fight.fight_date.desc(), Fight.id.desc()).all())
+    recent = completed[:5]
     elo_rows = (session.query(EloRating)
                 .filter_by(fighter_id=fighter.id)
                 .order_by(EloRating.recorded_at.desc())
@@ -312,6 +315,22 @@ def _fighter_context(session, fighter, as_of=None):
     elo = elo_rows[0].rating if elo_rows else 1500
     peak_elo = max((row.rating for row in elo_rows), default=elo)
     age = _fighter_age(fighter, as_of)
+    wins = losses = draws = no_contests = 0
+    for fight in completed:
+        if fight.winner_id == fighter.id:
+            wins += 1
+        elif fight.winner_id is not None:
+            losses += 1
+        elif "NC" in (fight.method or "").upper():
+            no_contests += 1
+        else:
+            draws += 1
+    record = f"{wins}-{losses}-{draws}"
+    if no_contests:
+        record += f" ({no_contests} NC)"
+    last_fight_date = completed[0].fight_date if completed else None
+    last_fight_days = ((as_of - last_fight_date).days
+                       if last_fight_date else None)
     recent_rows = []
     for fight in recent:
         opponent_id = (fight.fighter_b_id if fight.fighter_a_id == fighter.id
@@ -338,6 +357,10 @@ def _fighter_context(session, fighter, as_of=None):
         "peak_elo": peak_elo,
         "age": float(age) if age != "N/A" else None,
         "recent_rows": recent_rows,
+        "record": record,
+        "fight_count": len(completed),
+        "last_fight_date": last_fight_date,
+        "last_fight_days": last_fight_days,
     }
 
 
@@ -573,16 +596,14 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
                 for label, value_a, value_b in [
                     ("Age", f"{context_a['age']:.1f}" if context_a["age"] is not None else "N/A",
                      f"{context_b['age']:.1f}" if context_b["age"] is not None else "N/A"),
-                    ("Record", f"{context_a['fighter'].wins or 0}-{context_a['fighter'].losses or 0}-{context_a['fighter'].draws or 0}",
-                     f"{context_b['fighter'].wins or 0}-{context_b['fighter'].losses or 0}-{context_b['fighter'].draws or 0}"),
+                    ("Record", context_a["record"], context_b["record"]),
                     ("Height", _fighter_height(context_a['fighter'].height_cm), _fighter_height(context_b['fighter'].height_cm)),
                     ("Reach", f"{context_a['fighter'].reach_cm / 2.54:.1f} in" if context_a['fighter'].reach_cm else "N/A",
                      f"{context_b['fighter'].reach_cm / 2.54:.1f} in" if context_b['fighter'].reach_cm else "N/A"),
                     ("Stance", context_a['fighter'].stance or "N/A", context_b['fighter'].stance or "N/A"),
-                    ("UFC fights", str(context_a['stats'].ufc_fights or 0) if context_a['stats'] else "N/A",
-                     str(context_b['stats'].ufc_fights or 0) if context_b['stats'] else "N/A"),
-                    ("Last fight", f"{context_a['stats'].days_since_last_fight} days ago" if context_a['stats'] and context_a['stats'].days_since_last_fight is not None else "N/A",
-                     f"{context_b['stats'].days_since_last_fight} days ago" if context_b['stats'] and context_b['stats'].days_since_last_fight is not None else "N/A"),
+                    ("UFC fights", str(context_a["fight_count"]), str(context_b["fight_count"])),
+                    ("Last fight", f"{context_a['last_fight_days']} days ago" if context_a['last_fight_days'] is not None else "N/A",
+                     f"{context_b['last_fight_days']} days ago" if context_b['last_fight_days'] is not None else "N/A"),
                 ]:
                     tape_rows.append({"Stat": label, fa: value_a, fb: value_b})
                 st.dataframe(pd.DataFrame(tape_rows), hide_index=True, width="stretch")
@@ -834,15 +855,17 @@ def page_fighter_compare(session):
 
     stats_a = latest_stats(fa_obj.id) if fa_obj else None
     stats_b = latest_stats(fb_obj.id) if fb_obj else None
+    context_a = _fighter_context(session, fa_obj) if fa_obj else None
+    context_b = _fighter_context(session, fb_obj) if fb_obj else None
     st.markdown("### Fighter profiles")
     st.caption("Quick context for your own judgment. These profile facts are not additional model inputs.")
     profile_a, profile_b = st.columns(2)
     with profile_a:
         if fa_obj:
-            _render_fighter_profile(fa_obj, stats_a)
+            _render_fighter_profile(fa_obj, stats_a, context=context_a)
     with profile_b:
         if fb_obj:
-            _render_fighter_profile(fb_obj, stats_b)
+            _render_fighter_profile(fb_obj, stats_b, context=context_b)
 
     if st.button("🔮 Predict", type="primary", width="stretch"):
         if fa_name == fb_name:
@@ -855,8 +878,8 @@ def page_fighter_compare(session):
         if pred:
             st.divider()
             matchup_context = {
-                fa_obj.name: _fighter_context(session, fa_obj) if fa_obj else None,
-                fb_obj.name: _fighter_context(session, fb_obj) if fb_obj else None,
+                fa_obj.name: context_a if fa_obj else None,
+                fb_obj.name: context_b if fb_obj else None,
             }
             render_fight_card(pred, weight_class="Simulated Matchup", fighter_context=matchup_context)
 

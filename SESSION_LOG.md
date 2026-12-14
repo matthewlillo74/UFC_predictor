@@ -7,6 +7,22 @@ Format per entry: date, one-line summary, files touched, why, verification statu
 
 ---
 
+## 2026-12-14 — Corrected tale-of-the-tape records and fight recency
+
+**What:** Investigated reports that the dashboard showed every fighter as `0-0-0` and
+questionable UFC-fight/last-fight values. Confirmed the `fighters` table contains
+placeholder record fields; for example, Yair Rodriguez was stored as `0-0-0` despite
+having 16 completed fight rows and a current derived record of `12-4-0`.
+
+Updated [`dashboard/app.py`](dashboard/app.py) to derive record, completed UFC-fight
+count, and days since last fight directly from resolved `Fight` rows. Dated
+`FighterStats` snapshots remain the source for rate metrics, but no longer control the
+basic record/recency facts shown to the user. No database rows were modified.
+
+**Verified:** Database-backed smoke check returned Yair Rodriguez as `12-4-0`, 16
+completed fights, last fight 2025-04-12, and 611 days elapsed as of the current date.
+Dashboard compilation passed, all 32 unit tests passed, and `git diff --check` passed.
+
 ## 2026-12-14 — Added tale-of-the-tape context and deduplicated model explanations
 
 **What:** Expanded each fight card's [`dashboard/app.py`](dashboard/app.py) display with
