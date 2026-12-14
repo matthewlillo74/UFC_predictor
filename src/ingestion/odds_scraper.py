@@ -181,13 +181,17 @@ def match_odds_to_db_fighters(
     for fight in odds_fights:
         id_a = find_id(fight["fighter_a"])
         id_b = find_id(fight["fighter_b"])
+        # A fuzzy match may resolve two malformed/ambiguous names to the same
+        # fighter. Never mark that as a valid fight; it would attach odds to a
+        # self-match and could contaminate predictions or ROI.
+        valid_pair = id_a is not None and id_b is not None and id_a != id_b
         matched.append({
             **fight,
             "fighter_a_id": id_a,
             "fighter_b_id": id_b,
-            "matched": id_a is not None and id_b is not None,
+            "matched": valid_pair,
         })
-        if not (id_a and id_b):
+        if not valid_pair:
             logger.debug(f"Could not match: {fight['fighter_a']} vs {fight['fighter_b']}")
 
     matched_count = sum(1 for f in matched if f["matched"])

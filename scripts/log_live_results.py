@@ -165,7 +165,16 @@ def score_event(session, event_name: str):
         winner_correct = predicted_winner.id == actual_winner.id
 
         # ── Market & P&L ──────────────────────────────────────────────────
-        odds_row = session.query(BettingOdds).filter_by(fight_id=fight.id).first()
+        odds_row = (
+            session.query(BettingOdds)
+            .filter_by(fight_id=fight.id)
+            .order_by(
+                BettingOdds.is_closing.desc(),
+                BettingOdds.recorded_at.desc(),
+                BettingOdds.id.desc(),
+            )
+            .first()
+        )
         market_implied_prob = 0.5
         model_edge = 0.0
         odds_favorite = ""

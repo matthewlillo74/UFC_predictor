@@ -46,19 +46,35 @@ _session = requests.Session()
 _session.headers.update({"User-Agent": "Mozilla/5.0"})
 
 
+class ScrapeUnavailableError(RuntimeError):
+    """Raised when ufcstats cannot be fetched or returns unusable HTML."""
+
+
+def _absolute_url(url: str) -> str:
+    """Normalize UFCStats hrefs, which may be absolute or root-relative."""
+    return urljoin(BASE_URL, url.strip()) if url else ""
+
+
 def _is_challenge_page(html: str) -> bool:
     return "var nonce" in html and "Checking your browser" in html
 
 
 def _solve_pow_challenge(html: str) -> Optional[dict]:
-    """Parse the nonce + difficulty out of the challenge page's JS and brute-force it."""
-    nonce_m = re.search(r'var nonce\s*=\s*"([a-f0-9]+)"', html)
-    diff_m = re.search(r'new Array\((\d+)\s*\+\s*1\)', html)
-    if not nonce_m or not diff_m:
+    """Parse challenge parameters and brute-force the SHA-256 proof."""
+    nonce_m = re.search(r'var nonce\s*=\s*"([^"]+)"', html)
+    target_m = re.search(r'\btarget\s*=\s*"([0-9a-fA-F]+)"', html)
+    legacy_diff_m = re.search(r'new Array\((\d+)\s*\+\s*1\)', html)
+    if not nonce_m or (not target_m and not legacy_diff_m):
         return None
 
     nonce = nonce_m.group(1)
-    target = "0" * int(diff_m.group(1))
+    # Anubis previously expressed the difficulty as `new Array(2 + 1)`,
+    # while the current challenge emits the equivalent direct target string.
+    target = (
+        target_m.group(1).lower()
+        if target_m
+        else "0" * int(legacy_diff_m.group(1))
+    )
     n = 0
     while not hashlib.sha256(f"{nonce}:{n}".encode()).hexdigest().startswith(target):
         n += 1
@@ -67,6 +83,7 @@ def _solve_pow_challenge(html: str) -> Optional[dict]:
 
 def _get(url: str) -> Optional[BeautifulSoup]:
     """Fetch a page and return parsed BeautifulSoup, or None on failure."""
+    url = _absolute_url(url)
     try:
         time.sleep(DELAY)
         resp = _session.get(url, timeout=15)
@@ -110,7 +127,7 @@ def get_all_events() -> list[dict]:
     url = f"{BASE_URL}/statistics/events/completed?page=all"
     soup = _get(url)
     if not soup:
-        return []
+        raise ScrapeUnavailableError(f"Could not fetch completed events from {url}")
 
     events = []
     rows = soup.select("tr.b-statistics__table-row")
@@ -125,7 +142,7 @@ def get_all_events() -> list[dict]:
             continue
 
         name = link.get_text(strip=True)
-        event_url = link.get("href", "").strip()
+        event_url = _absolute_url(link.get("href", ""))
 
         # ufcstats puts name and date in cell[0] separated by whitespace/span
         # e.g. "UFC 6: Clash of the Titans  July 14, 1995"
@@ -152,6 +169,11 @@ def get_all_events() -> list[dict]:
                 "url": event_url,
             })
 
+    if not events:
+        raise ScrapeUnavailableError(
+            f"Completed-events page returned no parseable events: {url}"
+        )
+
     logger.info(f"Found {len(events)} events")
     return events
 
@@ -170,7 +192,7 @@ def get_event_fights(event_url: str) -> list[dict]:
     """
     soup = _get(event_url)
     if not soup:
-        return []
+        raise ScrapeUnavailableError(f"Could not fetch event page: {event_url}")
 
     fights = []
     rows = soup.select("tr.b-fight-details__table-row")
@@ -187,8 +209,8 @@ def get_event_fights(event_url: str) -> list[dict]:
 
         fighter_a_name = fighter_links[0].get_text(strip=True)
         fighter_b_name = fighter_links[1].get_text(strip=True)
-        fighter_a_url = fighter_links[0].get("href", "").strip()
-        fighter_b_url = fighter_links[1].get("href", "").strip()
+        fighter_a_url = _absolute_url(fighter_links[0].get("href", ""))
+        fighter_b_url = _absolute_url(fighter_links[1].get("href", ""))
 
         method_cell = cells[7].get_text(strip=True) if len(cells) > 7 else ""
         round_cell = cells[8].get_text(strip=True) if len(cells) > 8 else ""
@@ -203,7 +225,7 @@ def get_event_fights(event_url: str) -> list[dict]:
             winner = "draw"
 
         fight_link = row.find("a")
-        fight_url = fight_link.get("href", "").strip() if fight_link else ""
+        fight_url = _absolute_url(fight_link.get("href", "")) if fight_link else ""
 
         fights.append({
             "fighter_a_name": fighter_a_name,
@@ -218,6 +240,9 @@ def get_event_fights(event_url: str) -> list[dict]:
             "is_title_fight": is_title,
             "fight_url": fight_url,
         })
+
+    if not fights:
+        raise ScrapeUnavailableError(f"Event page returned no parseable fights: {event_url}")
 
     logger.debug(f"Found {len(fights)} fights at {event_url}")
     return fights
@@ -235,7 +260,7 @@ def get_fighter(fighter_url: str) -> Optional[dict]:
     """
     soup = _get(fighter_url)
     if not soup:
-        return None
+        raise ScrapeUnavailableError(f"Could not fetch fighter page: {fighter_url}")
 
     data = {"url": fighter_url}
 
@@ -299,7 +324,7 @@ def search_fighter(name: str) -> Optional[str]:
     url = f"{BASE_URL}/statistics/fighters?char={last_initial}&page=all"
     soup = _get(url)
     if not soup:
-        return None
+        raise ScrapeUnavailableError(f"Could not fetch fighter search page: {url}")
 
     rows = soup.select("tr.b-statistics__table-row")
     candidates = []
@@ -360,7 +385,7 @@ def get_upcoming_events() -> list[dict]:
     url = f"{BASE_URL}/statistics/events/upcoming?page=all"
     soup = _get(url)
     if not soup:
-        return []
+        raise ScrapeUnavailableError(f"Could not fetch upcoming events from {url}")
 
     events = []
     rows = soup.select("tr.b-statistics__table-row")
@@ -372,7 +397,7 @@ def get_upcoming_events() -> list[dict]:
         if not link:
             continue
         name = link.get_text(strip=True)
-        event_url = link.get("href", "").strip()
+        event_url = _absolute_url(link.get("href", ""))
 
         date_span = cells[0].find("span", class_="b-statistics__date")
         date_str = date_span.get_text(strip=True) if date_span else ""

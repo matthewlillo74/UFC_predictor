@@ -43,6 +43,16 @@ def main(eval_only: bool = False, save_dataset: bool = False):
             df.to_csv(dataset_path, index=False)
             logger.success(f"Dataset saved to {dataset_path}")
 
+    # CSV reloads can still yield object dtype when date values are mixed or
+    # malformed. Normalize explicitly so logging, sorting, and time splits do
+    # not depend on pandas' CSV inference behavior.
+    df["fight_date"] = pd.to_datetime(
+        df["fight_date"], format="mixed", errors="coerce"
+    )
+    if df["fight_date"].isna().any():
+        bad_dates = int(df["fight_date"].isna().sum())
+        raise ValueError(f"Dataset contains {bad_dates} invalid fight_date values")
+
     session.close()
 
     logger.info(f"Dataset shape: {df.shape}")

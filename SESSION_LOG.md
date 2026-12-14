@@ -1410,3 +1410,220 @@ pending fixes listed in AGENT_HANDOFF.md, (2) audit the whole codebase for bugs,
   count is **73** (confirmed via `config.py`), not 63 (README) or 79
   (AGENT_HANDOFF.md — also wrong, in the other direction). Needs a docs pass once the
   retrain settles on final numbers.
+
+---
+
+## 2026-12-12 — Restored ufcstats challenge parsing with regression coverage
+
+**What:** Updated `src/ingestion/fight_scraper.py` to support both the original Anubis
+challenge format (`new Array(2 + 1)`) and the current live format (`target="00"`). The
+previous parser only recognized the former, causing every scrape to return an empty result
+without raising an exception.
+
+**Verified:** Added four offline `unittest` cases covering current-format detection and
+solving, legacy-format solving, and malformed challenge rejection. All four pass. A live
+native-Windows scraper call now returns **801 events**; before the change it returned 0.
+No database or prediction data was modified.
+
+**Next:** Route `scripts/scrape_fight_stats.py` through the shared authenticated scraper,
+then add a fail-fast health check so an empty or malformed ufcstats response cannot be
+treated as a successful pipeline run.
+
+---
+
+## 2026-12-12 — Centralized fight-detail fetching and stopped silent scrape failures
+
+**What:** Changed `scripts/scrape_fight_stats.py` to use the shared ufcstats session and
+challenge solver instead of its own raw `requests.get()` path. Added
+`ScrapeUnavailableError` and made completed-event, event-page, fighter-profile, fighter-
+search, and upcoming-event fetch failures explicit. Completed-event pages that return zero
+parseable events now fail rather than looking like a valid empty dataset; an actually empty
+upcoming schedule remains allowed.
+
+**Verified:** Six offline unit tests pass, diagnostics are clean, and the live completed-
+events call returns 801 events. No database or prediction data was modified.
+
+**Next:** Add pipeline-level health/reporting checks, then address title-fight feature
+propagation before touching historical data repair.
+
+---
+
+## 2026-12-12 — Propagated title-fight context into every prediction path
+
+**What:** Fixed live feature construction so `is_title_fight` is populated from scraped
+fight metadata instead of remaining at the feature builder's default `0.0`. Updated the
+main pipeline, standalone `predict_event.py`, and all dashboard card/props/value/parlay
+prediction paths. The standalone predictor now also passes the fight weight class into
+feature construction, matching the main pipeline.
+
+**Why:** Training already used `is_title_fight`, but live predictions did not. As a result,
+title fights were scored as regular fights and received the wrong round-market output
+(O/U 2.5 instead of O/U 3.5).
+
+**Verified:** All six unit tests pass, compileall passes for dashboard/scripts, and
+diagnostics report no errors. No database or model files were changed.
+
+**Next:** Fix persisted outcome scoring so title-fight round predictions use the same
+O/U 3.5 logic as the live-results CSV path.
+
+---
+
+## 2026-12-12 — Unified title and regular-fight round outcome scoring
+
+**What:** Added a shared `_round_prediction_correct()` evaluator to
+`src/evaluation/performance_tracker.py`. Regular fights use O/U 2.5; title fights use
+O/U 3.5, and only KO/TKO or submission finishes count as early. The standalone
+`predict_event.py` path now persists `prob_under_3_5` and the correct over/under-distance
+fallback as well.
+
+**Verified:** Added pure tests for both title and regular round scoring. All eight unit
+tests pass, compileall passes, and diagnostics are clean.
+
+**Next:** Add a pipeline-level scrape health check, then make a verified database backup
+before repairing the unresolved UFC 330 event.
+
+---
+
+## 2026-12-12 — Repaired UFC 330 after scraper outage
+
+**What:** Created and verified a dated SQLite backup at
+`data/backups/ufc_predictor.db.before-repair-20261212`, then added the conservative
+`scripts/repair_event_results.py` tool. Its dry run compared the live UFC 330 page against
+the DB and verified all 12 fights. One unresolved opponent replacement was found: the DB
+had Charles Johnson vs. Jose Ochoa, while the live page had Charles Johnson vs. Eduardo
+Chapolin. With the explicit `--allow-replacements --apply` flags, the tool created Eduardo
+from the live profile URL, replaced only the stale opponent, removed the obsolete
+prediction, and applied all 12 live results.
+
+**Verified:** UFC 330 has 0 unresolved fights and 12 resolved fights; the integrity check
+passes with no duplicate fights or stuck events; the backup hash remains different from
+the repaired DB as expected; all eight unit tests pass. No other event was modified.
+
+**Next:** Make empty event-page responses fail loudly too, then audit the remaining DB
+for stale predictions and prepare a controlled retraining after the data repair.
+
+---
+
+## 2026-12-12 — Reject empty event pages as scraper failures
+
+**What:** `get_event_fights()` now raises `ScrapeUnavailableError` when an event page is
+reachable but contains no parseable fights. This catches markup changes that would
+otherwise look like a legitimate empty card and silently skip results.
+
+**Verified:** Added an offline empty-page regression test. All nine unit tests pass,
+compileall passes for the project Python code, diagnostics are clean, and the live UFC 330
+page still returns 12 fights.
+
+---
+
+## 2026-12-12 — Rebuilt dataset and controlled model retrain
+
+**What:** Rebuilt `data/processed/training_dataset.csv` from the repaired database,
+covering 8,833 fights through UFC 330 with 0 skipped rows. Before retraining, backed up
+the existing `models_saved/v1` artifacts to
+`data/backups/models_v1.before-retrain-20261212`. Fixed `scripts/train_model.py` to
+normalize mixed timestamp formats when loading the cached CSV; this prevented a cached
+dataset from failing during normal retraining.
+
+**Verified:** The retrained models saved successfully and reload successfully. The
+1,325-fight time-based test achieved 57.7% accuracy, 0.6805 log loss, and 0.2429 Brier
+score, compared with a 49.5% fighter-A baseline. The post-training 200-fight evaluation
+returned 61.5% accuracy, 0.6709 log loss, and 0.2385 Brier score. All nine unit tests
+pass, the database integrity check passes, and the rebuilt dataset contains no skipped
+fights.
+
+---
+
+## 2026-12-12 — Linked standalone predictions and fixed Elo leaderboard duplicates
+
+**What:** Updated `scripts/predict_event.py` so upcoming-card fights are associated with
+their `Event` row and existing-fight matching is scoped to that event. This prevents a
+same-fighter matchup from another event from being reused accidentally. Updated
+`scripts/check_db.py` to force UTF-8 console output on Windows. Fixed
+`src/features/elo_calculator.py` to select the latest append-only Elo row by primary key
+instead of `recorded_at`; historical batch imports can give multiple rows the same
+timestamp, which previously duplicated fighters in the leaderboard.
+
+**Verified:** Existing database counts show 0 orphan fights and 0 orphan predictions.
+The diagnostic now prints the database status and a unique leaderboard successfully.
+Added an Elo regression test; all 10 unit tests pass, py_compile passes, and the database
+integrity check remains clean. No database rows were changed by this batch.
+
+---
+
+## 2026-12-12 — Deduplicated odds rows during ROI evaluation
+
+**What:** Updated `src/evaluation/performance_tracker.py` so simulated ROI selects only
+the latest odds row per fight, preferring closing-line rows and falling back to the latest
+available snapshot when no closing rows exist. This prevents multiple snapshots for one
+fight from being counted as multiple bets.
+
+**Verified:** The database currently has 24 closing odds rows across 24 fights with no
+existing duplicate closing groups. The new query compiles, all 10 unit tests pass, and no
+database rows were modified.
+
+---
+
+## 2026-12-13 — Rejected invalid odds self-matches
+
+**What:** Hardened `src/ingestion/odds_scraper.py` so fuzzy matching never marks an odds
+pair as valid when both names resolve to the same database fighter. Such a malformed or
+ambiguous feed row would otherwise look like a real fight and could contaminate stored
+odds, predictions, or ROI calculations.
+
+**Verified:** Added a regression test using the actual matching function. All 11 unit
+tests pass, py_compile passes, and the database integrity check remains clean.
+
+---
+
+## 2026-12-13 — Synced 16 completed events and resumed the pipeline safely
+
+**What:** Compared the live completed-events feed against the database and found 16
+events newer than UFC 330, through UFC 335 on 2026-12-12. Created verified backups before
+syncing: `data/backups/ufc_predictor.db.before-sync-20261213`,
+`data/backups/training_dataset.csv.before-sync-20261213`, and
+`data/backups/models_v1.before-sync-20261213`. The sync loaded all 16 events and 208
+completed fights, rebuilt fighter snapshots, and initially exposed that enrichment was
+scanning 797 unrelated incomplete fighters. The run was stopped before that expensive
+scan completed.
+
+Scoped enrichment to fighters appearing in the events loaded by the current run. The
+bounded resume enriched 56 of 73 applicable fighters; 17 UFCStats search misses were
+left unchanged and logged as warnings. Recomputed style features and vulnerability
+features, rebuilt the dataset, and retrained the models.
+
+**Verified:** Dataset now contains 9,041 fights, 0 skipped, through 2026-12-12. The
+time-based test achieved 58.7% accuracy, 0.6750 log loss, and 0.2407 Brier score against
+a 50.6% baseline. Generated 13 predictions for the next card, UFC Fight Night:
+Rodriguez vs. Garcia, with all predictions linked to event id 802. Final totals are 802
+events, 9,054 fights, 2,773 fighters, and 18,255 stat snapshots. There are 0 orphan
+fights, 0 orphan predictions, the integrity check passes, and all 12 unit tests pass.
+
+---
+
+## 2026-12-13 — Removed synthetic betting comparisons and improved enrichment
+
+**What:** Updated `src/explainability/report_generator.py` so reports without sportsbook
+odds say that value analysis was skipped instead of displaying a fabricated 50% market
+probability or implying a betting edge. Updated `scripts/log_live_results.py` to select
+the latest closing odds deterministically. Updated `scripts/run_pipeline.py` to use the
+stored UFCStats fighter URL before attempting fuzzy name search, which directly addresses
+the 17 recent search misses.
+
+**Verified:** Regenerated the UFC Fight Night: Rodriguez vs. Garcia report; every fight
+now states `No sportsbook odds available — value analysis skipped.` Added report tests
+for both no-odds and real-odds behavior. All 14 unit tests pass, py_compile passes, and
+editor diagnostics report no errors.
+
+---
+
+## 2026-12-13 — Normalized relative UFCStats links
+
+**What:** The live upcoming-events page returned root-relative URLs such as
+`/event-details/6bbb8dc6e128779e`, which caused upcoming-card prediction to fail with
+`Invalid URL: No scheme supplied`. Added shared URL normalization in
+`src/ingestion/fight_scraper.py` and applied it to event, fight, and fighter links.
+
+**Verified:** Live UFCStats scraping now finds 6 upcoming events; the first upcoming card
+loads successfully with 13 fights, and all scraped fighter URLs are absolute. Added a
+relative-link regression test. All 12 unit tests pass and py_compile passes.

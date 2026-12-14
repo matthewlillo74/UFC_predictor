@@ -32,7 +32,6 @@ import sys, os, time, re
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import argparse
-import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
 from tqdm import tqdm
@@ -40,17 +39,20 @@ from loguru import logger
 
 from src.database import init_db, get_session, Fight, Fighter, FightStats, FighterStats, Event
 from config import SCRAPE_DELAY_SECONDS
+from src.ingestion.fight_scraper import _get as _get_ufcstats
 
 
 UA = "Mozilla/5.0 (compatible; UFC-Predictor/1.0)"
 
 
 def _get(url: str, retries: int = 3) -> BeautifulSoup | None:
+    """Fetch through the shared ufcstats session and challenge solver."""
     for attempt in range(retries):
         try:
-            resp = requests.get(url, headers={"User-Agent": UA}, timeout=12)
-            resp.raise_for_status()
-            return BeautifulSoup(resp.text, "lxml")
+            soup = _get_ufcstats(url)
+            if soup is not None:
+                return soup
+            raise RuntimeError("shared ufcstats fetch returned no page")
         except Exception as e:
             if attempt < retries - 1:
                 time.sleep(2 ** attempt)

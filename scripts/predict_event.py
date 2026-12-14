@@ -50,6 +50,22 @@ def get_upcoming_card(session, event_name: str = None) -> tuple:
     logger.info(f"Loading card: {event_data['name']}")
     fights_raw = get_event_fights(event_data["url"])
 
+    # Keep predictions attached to the scraped event. Without this, the
+    # standalone predictor created orphan Fight rows and a later results
+    # ingestion could not reliably match them back to this card.
+    event = session.query(Event).filter_by(name=event_data["name"]).first()
+    if not event:
+        event = Event(
+            name=event_data["name"],
+            date=event_data.get("date"),
+            location=event_data.get("location", ""),
+            is_ppv="Fight Night" not in event_data["name"],
+        )
+        session.add(event)
+        session.flush()
+    elif event.date is None and event_data.get("date") is not None:
+        event.date = event_data["date"]
+
     fight_pairs = []
     for f in fights_raw:
         fa = get_or_create_fighter(session, f["fighter_a_name"], f.get("fighter_a_url", ""))
@@ -57,15 +73,16 @@ def get_upcoming_card(session, event_name: str = None) -> tuple:
 
         # Create Fight record if it doesn't exist
         existing = session.query(Fight).filter_by(
-            fighter_a_id=fa.id, fighter_b_id=fb.id
+            event_id=event.id, fighter_a_id=fa.id, fighter_b_id=fb.id
         ).first()
         if not existing:
             existing = session.query(Fight).filter_by(
-                fighter_a_id=fb.id, fighter_b_id=fa.id
+                event_id=event.id, fighter_a_id=fb.id, fighter_b_id=fa.id
             ).first()
 
         if not existing:
             fight_obj = Fight(
+                event_id=event.id,
                 fighter_a_id=fa.id,
                 fighter_b_id=fb.id,
                 fight_date=event_data["date"] or datetime.utcnow(),
@@ -167,8 +184,10 @@ def run_predictions(event_name=None, manual_card=None, use_odds=True):
         try:
             features = builder.build_matchup_features(
                 fa.id, fb.id,
-                fight_obj.fight_date or datetime.utcnow()
+                fight_obj.fight_date or datetime.utcnow(),
+                fight_weight_class=fight_obj.weight_class,
             )
+            features["is_title_fight"] = 1.0 if fight_obj.is_title_fight else 0.0
 
             prediction = predictor.predict(features, fa.name, fb.name, weight_class=fight_obj.weight_class)
             all_predictions.append(prediction)
@@ -210,7 +229,8 @@ def run_predictions(event_name=None, manual_card=None, use_odds=True):
                     prob_submission=methods.get("submission"),
                     prob_decision=methods.get("decision"),
                     prob_under_2_5=rounds.get("under_2_5"),
-                    prob_goes_distance=rounds.get("over_2_5"),
+                    prob_under_3_5=rounds.get("under_3_5"),
+                    prob_goes_distance=rounds.get("over_2_5") or rounds.get("over_3_5"),
                     confidence_score=prediction["confidence"],
                     upset_score=value_analysis["upset_score"] if value_analysis else None,
                     prediction_narrative=str(prediction.get("explanation", "")),

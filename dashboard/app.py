@@ -574,7 +574,11 @@ def page_upcoming_event(session, odds_lookup: dict):
                     # Fighter not in DB and DB is read-only (cloud) — skip silently
                     logger.warning(f"Skipping unknown fighter(s): {f.get('fighter_a_name')} vs {f.get('fighter_b_name')}")
                     continue
-                features = builder.build_matchup_features(fa.id, fb.id, fight_date)
+                features = builder.build_matchup_features(
+                    fa.id, fb.id, fight_date,
+                    fight_weight_class=f.get("weight_class", ""),
+                )
+                features["is_title_fight"] = 1.0 if f.get("is_title_fight", False) else 0.0
                 pred = predictor.predict(features, fa.name, fb.name, weight_class=f.get("weight_class"))
 
                 # Match odds — try fuzzy key matching
@@ -892,7 +896,11 @@ def page_props(session, odds_lookup: dict):
                 fb = get_or_create_fighter(session, f["fighter_b_name"], f.get("fighter_b_url", ""))
                 if fa is None or fb is None:
                     continue
-                features = builder.build_matchup_features(fa.id, fb.id, fight_date)
+                features = builder.build_matchup_features(
+                    fa.id, fb.id, fight_date,
+                    fight_weight_class=f.get("weight_class", ""),
+                )
+                features["is_title_fight"] = 1.0 if f.get("is_title_fight", False) else 0.0
                 pred = predictor.predict(features, fa.name, fb.name, weight_class=f.get("weight_class"))
 
                 # Match moneyline odds for context
@@ -1104,7 +1112,11 @@ def page_value_bets(session, parsed_odds: list, odds_lookup: dict):
             fb = get_or_create_fighter(session, f["fighter_b_name"], f.get("fighter_b_url", ""))
             if fa is None or fb is None:
                 continue
-            features = builder.build_matchup_features(fa.id, fb.id, fight_date)
+            features = builder.build_matchup_features(
+                fa.id, fb.id, fight_date,
+                fight_weight_class=f.get("weight_class", ""),
+            )
+            features["is_title_fight"] = 1.0 if f.get("is_title_fight", False) else 0.0
             pred = predictor.predict(features, fa.name, fb.name, weight_class=f.get("weight_class"))
             pred["weight_class"] = f.get("weight_class", "")
 
@@ -1256,7 +1268,11 @@ def page_parlays(session, parsed_odds: list, odds_lookup: dict):
                 fb = get_or_create_fighter(session, f["fighter_b_name"], f.get("fighter_b_url", ""))
                 if fa is None or fb is None:
                     continue
-                features = builder.build_matchup_features(fa.id, fb.id, fight_date)
+                features = builder.build_matchup_features(
+                    fa.id, fb.id, fight_date,
+                    fight_weight_class=f.get("weight_class", ""),
+                )
+                features["is_title_fight"] = 1.0 if f.get("is_title_fight", False) else 0.0
                 pred = predictor.predict(features, fa.name, fb.name, weight_class=f.get("weight_class"))
                 pred["weight_class"] = f.get("weight_class", "")
 

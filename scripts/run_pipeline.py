@@ -98,6 +98,7 @@ def step_scrape_new_events(session) -> int:
     logger.info(f"Loading {len(new_events)} new events...")
     elo_ratings = {}
     loaded = 0
+    loaded_event_ids = []
 
     for event_data in tqdm(new_events, desc="New events"):
         # Get-or-create — an Event row may already exist as a pre-event placeholder
@@ -114,6 +115,8 @@ def step_scrape_new_events(session) -> int:
             session.add(event)
             session.flush()
 
+        loaded_event_ids.append(event.id)
+
         for fight_data in get_event_fights(event_data["url"]):
             try:
                 _load_fight(session, event, fight_data, elo_ratings)
@@ -126,6 +129,9 @@ def step_scrape_new_events(session) -> int:
 
     # Rebuild stats snapshots for new fights
     if loaded > 0:
+        # Pass the exact event scope to enrichment so it does not scan every
+        # historically incomplete fighter in the database.
+        session.info["last_loaded_event_ids"] = loaded_event_ids
         from src.ingestion.data_loader import build_fighter_stats_snapshots
         build_fighter_stats_snapshots(session)
 
@@ -139,9 +145,21 @@ def step_enrich_new_fighters(session) -> int:
     from src.ingestion.fight_scraper import search_fighter, get_fighter
     from tqdm import tqdm
 
-    missing = session.query(Fighter).filter(
+    missing_query = session.query(Fighter).filter(
         (Fighter.reach_cm == None) | (Fighter.height_cm == None)
-    ).all()
+    )
+    event_ids = session.info.pop("last_loaded_event_ids", [])
+    if not event_ids:
+        logger.info("No newly loaded event scope — skipping fighter enrichment")
+        return 0
+
+    missing = (
+        missing_query
+        .join(Fight, (Fight.fighter_a_id == Fighter.id) | (Fight.fighter_b_id == Fighter.id))
+        .filter(Fight.event_id.in_(event_ids))
+        .distinct()
+        .all()
+    )
 
     if not missing:
         logger.info("No fighters need enrichment")
@@ -152,12 +170,18 @@ def step_enrich_new_fighters(session) -> int:
 
     for fighter in tqdm(missing, desc="Enriching fighters"):
         try:
-            url = search_fighter(fighter.name)
+            # Fight scraping already stores the UFCStats profile URL. Prefer it
+            # over a name search; names with accents, suffixes, or recent UFC
+            # debuts are the most likely to fail fuzzy search.
+            url = fighter.url or search_fighter(fighter.name)
             if not url:
                 continue
             data = get_fighter(url)
             if not data:
                 continue
+
+            if not fighter.url:
+                fighter.url = url
 
             for attr in ["height_cm", "reach_cm", "stance", "date_of_birth"]:
                 if data.get(attr):
@@ -359,6 +383,7 @@ def step_predict_next_event(session, odds_data: list) -> str:
                 fa.id, fb.id, fight_date,
                 fight_weight_class=f.get("weight_class", ""),
             )
+            features["is_title_fight"] = 1.0 if f.get("is_title_fight", False) else 0.0
             # weight_class re-enabled 2026-08-09 — the in-sample calibration bug that made
             # this worse (parked 2026-07-16) is fixed; genuine held-out calibration now
             # measurably improves log loss/Brier. See SESSION_LOG.md.

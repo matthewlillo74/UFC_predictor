@@ -20,6 +20,28 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 
+def _round_prediction_correct(prediction, fight) -> Optional[bool]:
+    """Evaluate the stored early-finish probability for the fight's round line."""
+    if fight.finish_round is None or not fight.method:
+        return None
+
+    if fight.is_title_fight:
+        prob_under = prediction.prob_under_3_5
+        threshold = 3
+    else:
+        prob_under = prediction.prob_under_2_5
+        threshold = 2
+
+    if prob_under is None:
+        return None
+
+    actual_under = (
+        fight.method in ("KO_TKO", "Submission")
+        and fight.finish_round <= threshold
+    )
+    return (prob_under > 0.5) == actual_under
+
+
 class PerformanceTracker:
     """
     Measures prediction accuracy and betting ROI over time.
@@ -68,7 +90,7 @@ class PerformanceTracker:
             pred.was_correct = (predicted_winner_id == fight.winner_id)
 
             # Method correct?
-            if pred.prob_ko_tko and fight.method:
+            if pred.prob_ko_tko is not None and fight.method:
                 method_map = {"KO_TKO": "ko_tko", "Submission": "submission", "Decision": "decision"}
                 predicted_method = max(
                     method_map,
@@ -76,11 +98,9 @@ class PerformanceTracker:
                 )
                 pred.method_correct = (predicted_method == fight.method)
 
-            # Round correct? (did we correctly predict over/under 2.5?)
-            if pred.prob_under_2_5 and fight.finish_round:
-                pred_under = pred.prob_under_2_5 > 0.5
-                actual_under = fight.finish_round <= 2
-                pred.round_correct = (pred_under == actual_under)
+            round_correct = _round_prediction_correct(pred, fight)
+            if round_correct is not None:
+                pred.round_correct = round_correct
 
             updated += 1
 
@@ -161,25 +181,32 @@ class PerformanceTracker:
         """
         from src.database import Prediction, Fight, BettingOdds
         from src.betting.value_detector import american_to_prob
+        from sqlalchemy import func
 
-        results = (
-            self.session.query(Prediction, Fight, BettingOdds)
-            .join(Fight, Prediction.fight_id == Fight.id)
-            .join(BettingOdds, BettingOdds.fight_id == Fight.id)
-            .filter(Prediction.was_correct != None)
-            .filter(BettingOdds.is_closing == True)
-            .all()
-        )
-
-        if not results:
-            # Fall back to any odds
-            results = (
+        def latest_odds_per_fight(closing_only: bool):
+            filters = [BettingOdds.is_closing.is_(True)] if closing_only else []
+            latest_ids = (
+                self.session.query(func.max(BettingOdds.id).label("latest_id"))
+                .filter(*filters)
+                .group_by(BettingOdds.fight_id)
+                .subquery()
+            )
+            return (
                 self.session.query(Prediction, Fight, BettingOdds)
                 .join(Fight, Prediction.fight_id == Fight.id)
                 .join(BettingOdds, BettingOdds.fight_id == Fight.id)
+                .join(latest_ids, BettingOdds.id == latest_ids.c.latest_id)
                 .filter(Prediction.was_correct != None)
                 .all()
             )
+
+        # A fight may have several labeled closing snapshots. Use the latest
+        # one once, rather than counting every snapshot as another bet.
+        results = latest_odds_per_fight(closing_only=True)
+
+        if not results:
+            # Fall back to any odds
+            results = latest_odds_per_fight(closing_only=False)
 
         bets = []
         for pred, fight, odds in results:

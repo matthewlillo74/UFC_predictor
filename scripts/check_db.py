@@ -18,6 +18,11 @@ from src.database import init_db, get_session, Fighter, Fight, Event, EloRating,
 from src.features.elo_calculator import EloCalculator
 
 def main(fighter_name: str = None):
+    # Windows PowerShell commonly defaults to cp1252, which cannot print the
+    # status header glyphs used by this diagnostic script.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     init_db()
     session = get_session()
 

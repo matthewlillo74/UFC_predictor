@@ -46,10 +46,7 @@ KEY FACTORS FOR {fighter_b}
 {factors_b}
 
 BETTING VALUE
-  Market implied probability ({fighter_a}): {market_prob_a:.1%}
-  Model probability ({fighter_a}):          {model_prob_a:.1%}
-  Edge: {edge_a:+.1%}
-  {value_flag}
+{betting_value}
 
 UPSET WATCH
   Upset score: {upset_score:+.3f}
@@ -104,10 +101,19 @@ class ReportGenerator:
         fmt_factors_a = "\n".join(f"  + {f}" for f in factors_a) or "  (insufficient data)"
         fmt_factors_b = "\n".join(f"  + {f}" for f in factors_b) or "  (insufficient data)"
 
-        # Betting value
-        market_prob_a = odds_data.get("implied_prob_a", 0.5) if odds_data else 0.5
-        edge_a = prob_a - market_prob_a
-        value_flag = "⚠️  VALUE BET DETECTED" if edge_a > 0.07 else "  No significant edge"
+        # Betting value is meaningful only when real sportsbook data exists.
+        if odds_data:
+            market_prob_a = odds_data.get("implied_prob_a", 0.5)
+            edge_a = prob_a - market_prob_a
+            value_flag = "⚠️  VALUE BET DETECTED" if edge_a > 0.07 else "  No significant edge"
+            betting_value = (
+                f"  Market implied probability ({fighter_a}): {market_prob_a:.1%}\n"
+                f"  Model probability ({fighter_a}):          {prob_a:.1%}\n"
+                f"  Edge: {edge_a:+.1%}\n"
+                f"  {value_flag}"
+            )
+        else:
+            betting_value = "  No sportsbook odds available — value analysis skipped."
         upset_score = prediction.get("upset_score", 0.0) or 0.0
         upset_flag = "🔥 HIGH UPSET POTENTIAL" if abs(upset_score) > 0.12 else "  Normal favorite/underdog"
 
@@ -128,10 +134,7 @@ class ReportGenerator:
             prob_over=rounds.get("over_2_5", 0),
             factors_a=fmt_factors_a,
             factors_b=fmt_factors_b,
-            market_prob_a=market_prob_a,
-            model_prob_a=prob_a,
-            edge_a=edge_a,
-            value_flag=value_flag,
+            betting_value=betting_value,
             upset_score=upset_score,
             upset_flag=upset_flag,
             generated_at=datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),

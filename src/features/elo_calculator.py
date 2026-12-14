@@ -230,7 +230,9 @@ class EloCalculator:
         row = (
             self.session.query(EloRating)
             .filter_by(fighter_id=fighter_id)
-            .order_by(EloRating.recorded_at.desc())
+            # recorded_at can tie when a historical batch is loaded. Elo rows
+            # are append-only, so the row id is the unambiguous latest value.
+            .order_by(EloRating.id.desc())
             .first()
         )
         return row.rating if row else ELO_BASE_RATING
@@ -242,7 +244,7 @@ class EloCalculator:
         subq = (
             self.session.query(
                 EloRating.fighter_id,
-                func.max(EloRating.recorded_at).label("latest")
+                func.max(EloRating.id).label("latest_id")
             )
             .group_by(EloRating.fighter_id)
             .subquery()
@@ -252,7 +254,7 @@ class EloCalculator:
             self.session.query(Fighter, EloRating)
             .join(EloRating, Fighter.id == EloRating.fighter_id)
             .join(subq, (EloRating.fighter_id == subq.c.fighter_id) &
-                        (EloRating.recorded_at == subq.c.latest))
+                        (EloRating.id == subq.c.latest_id))
         )
 
         if weight_class:
