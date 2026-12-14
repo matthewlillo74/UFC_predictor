@@ -25,7 +25,14 @@ from src.models.predict import UFCPredictor
 from config import PROCESSED_DIR
 
 
+def _configure_console_encoding() -> None:
+    """Keep training progress output usable on Windows cp1252 consoles."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(eval_only: bool = False, save_dataset: bool = False):
+    _configure_console_encoding()
     init_db()
     session = get_session()
 

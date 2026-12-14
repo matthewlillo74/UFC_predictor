@@ -211,6 +211,18 @@ class UFCPredictor:
 
         from sklearn.calibration import CalibratedClassifierCV
 
+        # Calibrate method probabilities on the same genuine holdout used for
+        # round calibration. This improves probability quality without using
+        # live outcomes or training rows twice.
+        self.method_model_calibrated = None
+        y_method_calib = df_calib["method"].map(method_map)
+        if len(df_calib) >= 200 and y_method_calib.notna().all() and y_method_calib.nunique() == 3:
+            self.method_model_calibrated = CalibratedClassifierCV(
+                self.method_model, method="sigmoid", cv="prefit"
+            )
+            self.method_model_calibrated.fit(X_calib, y_method_calib)
+            logger.info("Method model calibrated with Platt scaling on held-out fights")
+
         if len(df_calib) >= 200:
             calib_finish_rate = y_early_calib.mean()
             logger.info(f"Round calibration — using {len(df_calib)} held-out fights, "
@@ -339,7 +351,12 @@ class UFCPredictor:
             prob_a = 1.0 - MAX_PROB
 
         # Method probabilities — map integer classes back to string names
-        method_probs = self.method_model.predict_proba(X)[0]
+        method_model = (
+            self.method_model_calibrated
+            if getattr(self, "method_model_calibrated", None) is not None
+            else self.method_model
+        )
+        method_probs = method_model.predict_proba(X)[0]
         method_label_map = getattr(self, "method_classes_", {0: "Decision", 1: "KO_TKO", 2: "Submission"})
         method_dict = {method_label_map[i]: float(p) for i, p in enumerate(method_probs)}
 
@@ -505,6 +522,9 @@ class UFCPredictor:
             pickle.dump(self.winner_model, f)
         with open(path / "method_model.pkl", "wb") as f:
             pickle.dump(self.method_model, f)
+        if getattr(self, "method_model_calibrated", None) is not None:
+            with open(path / "method_model_calibrated.pkl", "wb") as f:
+                pickle.dump(self.method_model_calibrated, f)
         with open(path / "round_model.pkl", "wb") as f:
             pickle.dump(self.round_model, f)
         # Isotonic calibrator for winner probabilities
@@ -529,6 +549,12 @@ class UFCPredictor:
             self.winner_model = pickle.load(f)
         with open(path / "method_model.pkl", "rb") as f:
             self.method_model = pickle.load(f)
+        method_cal_path = path / "method_model_calibrated.pkl"
+        if method_cal_path.exists():
+            with open(method_cal_path, "rb") as f:
+                self.method_model_calibrated = pickle.load(f)
+        else:
+            self.method_model_calibrated = None
         with open(path / "round_model.pkl", "rb") as f:
             self.round_model = pickle.load(f)
         # Load isotonic calibrator for winner probabilities

@@ -1881,3 +1881,23 @@ closing-odds ROI, confidence calibration, and method breakdown tables.
 
 **Verified:** Closing-odds evaluation runs, affected Python modules compile, and all
 29 unit tests pass.
+
+---
+
+## 2026-12-13 — Added held-out method calibration and retrained model
+
+**What:** Added held-out Platt calibration for the multinomial method model in
+[`predict.py`](src/models/predict.py). The calibrator uses the same genuine temporal
+holdout boundary as the existing round calibration, is persisted and loaded with the
+model, and is now used for new method probabilities. Added Windows UTF-8 console setup
+to [`train_model.py`](scripts/train_model.py) after the first retraining completed but
+crashed before saving on cp1252 output.
+
+Retrained the model on the current 9,041-row dataset and saved the new
+`method_model_calibrated.pkl` artifact. The saved model was loaded successfully and
+reported an active `CalibratedClassifierCV` method calibrator.
+
+**Verified:** Training completed and saved, model load succeeded, compilation passed,
+and all 29 unit tests pass. New live outcomes are still required to measure whether
+method calibration improves prospective accuracy; calibration alone does not guarantee
+more correct argmax method picks.
