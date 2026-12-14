@@ -128,6 +128,48 @@ def detect_value(
     }
 
 
+def classify_value(
+    model_prob: float,
+    market_prob: float,
+    american_odds: Optional[int] = None,
+    *,
+    min_edge: float = 0.05,
+    min_upset_prob: float = 0.25,
+    max_underdog_odds: int = 400,
+) -> dict:
+    """Separate raw mathematical edge from a practical bet recommendation.
+
+    Longshots can have positive theoretical EV while still being too fragile to
+    call ordinary value. They remain visible as ``upset_watch`` candidates.
+    """
+    edge = model_prob - market_prob
+    is_underdog = market_prob < 0.5 and (american_odds is None or american_odds > 0)
+    mathematical_value = edge >= min_edge
+    upset_watch = is_underdog and mathematical_value and model_prob >= min_upset_prob
+    bettable_value = mathematical_value and (
+        not is_underdog or (
+            model_prob >= min_upset_prob
+            and (american_odds is None or american_odds <= max_underdog_odds)
+        )
+    )
+    return {
+        "edge": round(edge, 4),
+        "is_underdog": is_underdog,
+        "mathematical_value": mathematical_value,
+        "upset_watch": upset_watch,
+        "bettable_value": bettable_value,
+        "recommendation": (
+            "BETTABLE_VALUE" if bettable_value else
+            "UPSET_WATCH_ONLY" if upset_watch else
+            "NO_BET"
+        ),
+        "guardrails": {
+            "min_upset_prob": min_upset_prob,
+            "max_underdog_odds": max_underdog_odds,
+        },
+    }
+
+
 def upset_score(
     model_prob_underdog: float,
     market_prob_underdog: float,
@@ -268,7 +310,7 @@ def analyze_fight_value(
         line_movement = detect_line_movement(opening_odds_a, odds_a)
         rlm = detect_reverse_line_movement(opening_odds_a, odds_a, pct_bets_on_a)
 
-    # Determine best value pick
+    # Determine best mathematical edge and separately identify a practical pick.
     best_value = None
     if value_a["is_value"] and value_b["is_value"]:
         best_value = fighter_a_name if value_a["edge"] > value_b["edge"] else fighter_b_name
@@ -277,8 +319,18 @@ def analyze_fight_value(
     elif value_b["is_value"]:
         best_value = fighter_b_name
 
-    # Upset detection — underdog is whoever has lower model prob
-    if model_prob_a < model_prob_b:
+    practical_a = classify_value(model_prob_a, fair_prob_a, odds_a, min_edge=min_edge)
+    practical_b = classify_value(model_prob_b, fair_prob_b, odds_b, min_edge=min_edge)
+    recommended_value = None
+    if practical_a["bettable_value"] and practical_b["bettable_value"]:
+        recommended_value = fighter_a_name if value_a["edge"] >= value_b["edge"] else fighter_b_name
+    elif practical_a["bettable_value"]:
+        recommended_value = fighter_a_name
+    elif practical_b["bettable_value"]:
+        recommended_value = fighter_b_name
+
+    # Upset detection — underdog is defined by sportsbook price, not model pick.
+    if fair_prob_a < fair_prob_b:
         upset = upset_score(model_prob_a, fair_prob_a)
         upset_fighter = fighter_a_name
     else:
@@ -301,6 +353,9 @@ def analyze_fight_value(
         "value_a":       value_a,
         "value_b":       value_b,
         "best_value_pick": best_value,
+        "recommended_value_pick": recommended_value,
+        "value_classification_a": practical_a,
+        "value_classification_b": practical_b,
         # Upset
         "upset_score":   upset,
         "upset_fighter": upset_fighter,
@@ -309,7 +364,7 @@ def analyze_fight_value(
         "line_movement": line_movement,
         "rlm":           rlm,
         # Summary flag
-        "has_value":     best_value is not None,
+        "has_value":     recommended_value is not None,
         "recommended_bankroll_fraction": (
             kelly_fraction(model_prob_a, odds_a)
             if value_a["is_value"] and best_value == fighter_a_name

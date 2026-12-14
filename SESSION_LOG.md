@@ -1901,3 +1901,23 @@ reported an active `CalibratedClassifierCV` method calibrator.
 and all 29 unit tests pass. New live outcomes are still required to measure whether
 method calibration improves prospective accuracy; calibration alone does not guarantee
 more correct argmax method picks.
+
+---
+
+## 2026-12-13 — Separated mathematical value from upset-watch recommendations
+
+**What:** Audited the 132 closing-odds value bets and found 118 were sportsbook
+underdogs, including 20 priced at +401 or longer. The old system treated any positive
+model-vs-market edge as ordinary value, which could promote a +500 or +1200 longshot
+without acknowledging model uncertainty.
+
+Added [`classify_value`](src/betting/value_detector.py) with three explicit outcomes:
+`BETTABLE_VALUE`, `UPSET_WATCH_ONLY`, and `NO_BET`. A practical underdog value bet now
+requires at least 25% model probability and odds no longer than +400. Longer-priced
+fighters can still appear as upset candidates when the model meaningfully disagrees
+with the market, but are not labeled normal bets. Corrected upset detection to define
+the underdog from sportsbook price rather than whichever fighter the model likes less.
+Updated the dashboard to use the same classification and added regression tests.
+
+**Verified:** All 31 unit tests pass, affected modules compile, and the dashboard no
+longer labels negative-edge or extreme-longshot selections as ordinary value bets.

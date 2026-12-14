@@ -326,7 +326,11 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
     rounds = pred_dict.get("round_probabilities", {})
     explanation = pred_dict.get("explanation", {})
 
+    from src.betting.value_detector import classify_value
+
     is_value = False
+    upset_watch = False
+    value_label = ""
     edge = 0.0
     market_prob_a = 0.5
     market_prob_b = 0.5
@@ -335,17 +339,23 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
     if odds_data:
         market_prob_a = odds_data.get("fair_prob_a", 0.5)
         market_prob_b = odds_data.get("fair_prob_b", 0.5)
-        edge = prob_a - market_prob_a
-        is_value = abs(edge) > 0.06
         raw_a = odds_data.get("odds_a", 0)
         raw_b = odds_data.get("odds_b", 0)
+        class_a = classify_value(prob_a, market_prob_a, raw_a, min_edge=0.06)
+        class_b = classify_value(prob_b, market_prob_b, raw_b, min_edge=0.06)
+        is_value = class_a["bettable_value"] or class_b["bettable_value"]
+        upset_watch = class_a["upset_watch"] or class_b["upset_watch"]
+        edge = prob_a - market_prob_a
         odds_a_str = f"+{raw_a}" if raw_a > 0 else str(raw_a)
         odds_b_str = f"+{raw_b}" if raw_b > 0 else str(raw_b)
 
     # Determine which side is the value pick
     value_side = None
     if is_value:
-        value_side = fa if edge > 0 else fb
+        value_side = fa if class_a["bettable_value"] and edge >= (prob_b - market_prob_b) else fb
+        value_label = "⚡ VALUE — " + value_side
+    elif upset_watch:
+        value_label = "🥊 UPSET WATCH"
 
     with st.container():
         st.markdown(f"""
@@ -353,7 +363,7 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
             <div style="color:#888;font-size:0.75rem;text-transform:uppercase;
                         letter-spacing:0.1em;margin-bottom:0.5rem">
                 {weight_class}
-                {"&nbsp;&nbsp;<span class='value-badge'>⚡ VALUE — " + value_side + "</span>" if is_value else ""}
+                {"&nbsp;&nbsp;<span class='value-badge'>" + value_label + "</span>" if value_label else ""}
             </div>
         """, unsafe_allow_html=True)
 
@@ -606,16 +616,23 @@ def page_upcoming_event(session, odds_lookup: dict):
         return
 
     # Value picks summary banner
-    value_picks = [(p, o) for p, o, w in predictions
-                   if o and abs(p["prob_fighter_a"] - o.get("fair_prob_a", 0.5)) > 0.07]
+    from src.betting.value_detector import classify_value
+    value_picks = []
+    for p, o, w in predictions:
+        if not o:
+            continue
+        ca = classify_value(p["prob_fighter_a"], o.get("fair_prob_a", 0.5), o.get("odds_a"), min_edge=0.07)
+        cb = classify_value(p["prob_fighter_b"], o.get("fair_prob_b", 0.5), o.get("odds_b"), min_edge=0.07)
+        if ca["bettable_value"] or cb["bettable_value"]:
+            value_picks.append((p, o, ca, cb))
     if value_picks:
         st.markdown("### ⚡ Value Picks This Card")
         vcols = st.columns(min(len(value_picks), 4))
-        for i, (vp, vo) in enumerate(value_picks[:4]):
-            market_p = vo.get("fair_prob_a", 0.5)
-            edge = vp["prob_fighter_a"] - market_p
-            fighter = vp["fighter_a"] if edge > 0 else vp["fighter_b"]
-            model_p = vp["prob_fighter_a"] if edge > 0 else vp["prob_fighter_b"]
+        for i, (vp, vo, ca, cb) in enumerate(value_picks[:4]):
+            use_a = ca["bettable_value"] and (not cb["bettable_value"] or ca["edge"] >= cb["edge"])
+            fighter = vp["fighter_a"] if use_a else vp["fighter_b"]
+            model_p = vp["prob_fighter_a"] if use_a else vp["prob_fighter_b"]
+            edge = ca["edge"] if use_a else cb["edge"]
             with vcols[i]:
                 st.markdown(f"""
                     <div class="metric-box">
