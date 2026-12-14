@@ -13,6 +13,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import json
+import math
 from datetime import datetime
 from typing import Optional
 import pandas as pd
@@ -131,6 +132,21 @@ class PerformanceTracker:
         correct = sum(1 for p in preds if p.was_correct)
         method_preds = [p for p in preds if p.method_correct is not None]
         method_correct = sum(1 for p in method_preds if p.method_correct)
+        confidence_pairs = [
+            (float(p.confidence_score), bool(p.was_correct))
+            for p in preds
+            if p.confidence_score is not None
+        ]
+        brier = (
+            sum((prob - int(correct)) ** 2 for prob, correct in confidence_pairs)
+            / len(confidence_pairs)
+            if confidence_pairs else None
+        )
+        log_loss = (
+            -sum(math.log(max(prob if correct else 1 - prob, 1e-15))
+                 for prob, correct in confidence_pairs) / len(confidence_pairs)
+            if confidence_pairs else None
+        )
 
         return {
             "total_predictions": total,
@@ -139,6 +155,8 @@ class PerformanceTracker:
             "method_predictions": len(method_preds),
             "method_accuracy":   round(method_correct / len(method_preds), 4) if method_preds else None,
             "avg_confidence":    round(sum(p.confidence_score or 0 for p in preds) / total, 4),
+            "confidence_brier":  round(brier, 4) if brier is not None else None,
+            "confidence_log_loss": round(log_loss, 4) if log_loss is not None else None,
         }
 
     def get_calibration_data(self) -> pd.DataFrame:
@@ -155,12 +173,18 @@ class PerformanceTracker:
             return pd.DataFrame()
 
         rows = [{
-            "prob": p.prob_fighter_a,
+            # Confidence is the probability assigned to the side the model
+            # actually picked. Comparing prob_fighter_a to overall correctness
+            # is invalid when fighter B was selected.
+            "prob": p.confidence_score,
             "correct": int(p.was_correct),
-        } for p in preds]
+        } for p in preds if p.confidence_score is not None]
+
+        if not rows:
+            return pd.DataFrame()
 
         df = pd.DataFrame(rows)
-        df["bucket"] = pd.cut(df["prob"], bins=[0, .45, .50, .55, .60, .65, .70, .75, 1.0])
+        df["bucket"] = pd.cut(df["prob"], bins=[0, .50, .55, .60, .65, .70, .75, .80, .90, 1.0])
         summary = df.groupby("bucket").agg(
             count=("correct", "count"),
             actual_win_rate=("correct", "mean"),
@@ -169,10 +193,43 @@ class PerformanceTracker:
 
         return summary
 
+    def get_method_breakdown(self) -> pd.DataFrame:
+        """Return predicted-versus-actual method counts for resolved fights."""
+        from src.database import Prediction, Fight
+
+        rows = []
+        predictions = (
+            self.session.query(Prediction, Fight)
+            .join(Fight, Prediction.fight_id == Fight.id)
+            .filter(Prediction.was_correct != None, Fight.method.isnot(None))
+            .all()
+        )
+        for prediction, fight in predictions:
+            probabilities = {
+                "KO_TKO": prediction.prob_ko_tko or 0.0,
+                "Submission": prediction.prob_submission or 0.0,
+                "Decision": prediction.prob_decision or 0.0,
+            }
+            rows.append({
+                "predicted_method": max(probabilities, key=probabilities.get),
+                "actual_method": fight.method,
+            })
+        if not rows:
+            return pd.DataFrame()
+        return (
+            pd.DataFrame(rows)
+            .pivot_table(
+                index="predicted_method", columns="actual_method",
+                values="predicted_method", aggfunc="size", fill_value=0,
+            )
+            .reset_index()
+        )
+
     def simulate_roi(
         self,
         stake_per_bet: float = 100.0,
         min_edge: float = 0.05,
+        closing_only: bool = True,
     ) -> dict:
         """
         Simulate betting ROI using stored predictions + odds.
@@ -202,11 +259,7 @@ class PerformanceTracker:
 
         # A fight may have several labeled closing snapshots. Use the latest
         # one once, rather than counting every snapshot as another bet.
-        results = latest_odds_per_fight(closing_only=True)
-
-        if not results:
-            # Fall back to any odds
-            results = latest_odds_per_fight(closing_only=False)
+        results = latest_odds_per_fight(closing_only=closing_only)
 
         bets = []
         for pred, fight, odds in results:
@@ -234,7 +287,8 @@ class PerformanceTracker:
             bets.append({"fighter": side, "edge": edge, "profit": profit, "won": won})
 
         if not bets:
-            return {"error": "No value bets found with current settings"}
+            source = "closing odds" if closing_only else "latest available odds"
+            return {"error": f"No value bets found with {source} and current settings"}
 
         total_staked = len(bets) * stake_per_bet
         total_profit = sum(b["profit"] for b in bets)
@@ -249,6 +303,7 @@ class PerformanceTracker:
             "roi_pct":       round((total_profit / total_staked) * 100, 2),
             "win_rate":      round(wins / len(bets), 4),
             "min_edge_used": min_edge,
+            "odds_source": "closing" if closing_only else "latest",
         }
 
     def print_report(self):

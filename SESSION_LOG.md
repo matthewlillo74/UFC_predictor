@@ -1858,3 +1858,26 @@ Windows, where the Unicode report previously crashed under cp1252.
 
 **Verified:** The full live report runs successfully, database integrity passes, and all
 26 unit tests pass.
+
+---
+
+## 2026-12-13 — Added calibration, closing-odds evaluation, and method diagnostics
+
+**What:** Corrected [`performance_tracker.py`](src/evaluation/performance_tracker.py)
+calibration to use the probability assigned to the model's selected fighter, rather
+than always comparing fighter A's probability to overall correctness. Added confidence
+Brier score, log loss, calibration buckets, and predicted-versus-actual method
+breakdowns. ROI now requires closing odds by default and no longer silently falls back
+to arbitrary snapshots.
+
+Added [`evaluate_closing_odds.py`](scripts/evaluate_closing_odds.py), which reports
+closing-snapshot-only betting results. The current stored sample is 132 bets, 74 wins,
+$12,883.49 profit on $13,200 staked (+97.60% simulated ROI). This remains historical
+evidence, not a guarantee: it is a selected value-bet sample from the available stored
+closing snapshots and must be monitored prospectively.
+
+Updated the Performance dashboard in [`app.py`](dashboard/app.py) with confidence Brier,
+closing-odds ROI, confidence calibration, and method breakdown tables.
+
+**Verified:** Closing-odds evaluation runs, affected Python modules compile, and all
+29 unit tests pass.

@@ -769,6 +769,7 @@ def page_performance(session):
     from src.evaluation.performance_tracker import PerformanceTracker
     tracker = PerformanceTracker(session)
     summary = tracker.get_summary()
+    closing_roi = tracker.simulate_roi(closing_only=True)
 
     if "error" in summary:
         st.info("No resolved predictions yet. After an event completes, run:\n```\npython scripts/run_pipeline.py --post-event\n```")
@@ -818,12 +819,33 @@ def page_performance(session):
     metrics = [
         ("Winner Accuracy", f"{summary['winner_accuracy']:.1%}"),
         ("Total Predictions", str(summary["total_predictions"])),
-        ("Avg Confidence", f"{summary['avg_confidence']:.1%}"),
-        ("Method Accuracy", f"{summary.get('method_accuracy', 0):.1%}" if summary.get("method_accuracy") else "N/A"),
+        ("Confidence Brier", f"{summary.get('confidence_brier', 0):.3f}" if summary.get("confidence_brier") is not None else "N/A"),
+        ("Closing-Odds ROI", f"{closing_roi['roi_pct']:+.1f}%" if "error" not in closing_roi else "N/A"),
     ]
     for col, (label, val) in zip([col1, col2, col3, col4], metrics):
         with col:
             st.markdown(f'<div class="metric-box"><div class="metric-value">{val}</div><div class="metric-label">{label}</div></div>', unsafe_allow_html=True)
+
+    st.caption(
+        f"Average confidence: {summary['avg_confidence']:.1%} · "
+        f"Method accuracy: {summary.get('method_accuracy', 0):.1%} · "
+        f"Confidence log loss: {summary.get('confidence_log_loss', 0):.3f}"
+    )
+
+    calibration_df = tracker.get_calibration_data()
+    if not calibration_df.empty:
+        st.markdown("### Confidence calibration")
+        calibration_view = calibration_df.copy()
+        calibration_view["bucket"] = calibration_view["bucket"].astype(str)
+        calibration_view["avg_prob"] = calibration_view["avg_prob"].map(lambda value: f"{value:.1%}")
+        calibration_view["actual_win_rate"] = calibration_view["actual_win_rate"].map(lambda value: f"{value:.1%}")
+        st.dataframe(calibration_view, hide_index=True, width="stretch")
+
+    method_df = tracker.get_method_breakdown()
+    if not method_df.empty:
+        st.markdown("### Method prediction breakdown")
+        st.caption("Rows show the model's predicted method; columns show what actually happened.")
+        st.dataframe(method_df, hide_index=True, width="stretch")
 
     # Monthly accuracy chart
     monthly_df = load_accuracy_history(session)
