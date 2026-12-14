@@ -1754,3 +1754,24 @@ model feature or evaluation input.
 
 **Verified:** The audit command reproduced the mismatch without mutating data; Python
 compilation passed; all 23 tests pass; and the database integrity check remains clean.
+
+---
+
+## 2026-12-13 — Fixed cross-event fight reuse and expanded reconciliation evidence
+
+**What:** Follow-up reconciliation showed that 242 of the 348 live-log rows have a
+unique fighter-pair prediction somewhere in the database, but 4 of those predictions
+are attached to a different event and 106 have no surviving prediction match. Traced
+the producer to [`run_pipeline.py`](scripts/run_pipeline.py), where the prediction
+fight lookup searched by fighter IDs without scoping to the current event. A repeated
+matchup could therefore reuse a prior event's fight and prediction. Added the missing
+`event_id` scope to both fighter-order lookup branches.
+
+Expanded [`audit_prediction_logging.py`](scripts/audit_prediction_logging.py) to report
+unique fighter-pair matches, cross-event matches, and unmatched pairs separately. This
+distinguishes safely identifiable records from records that require evidence outside
+the current database/CSV before any repair is attempted.
+
+**Verified:** Audit remains read-only; Python compilation passed; all 23 tests pass;
+and the database integrity check remains clean. No historical prediction rows were
+rewritten.

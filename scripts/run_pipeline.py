@@ -367,8 +367,12 @@ def step_predict_next_event(session, odds_data: list) -> str:
             fb = get_or_create_fighter(session, f["fighter_b_name"], f.get("fighter_b_url", ""))
 
             fight_obj = (
-                session.query(Fight).filter_by(fighter_a_id=fa.id, fighter_b_id=fb.id).first() or
-                session.query(Fight).filter_by(fighter_a_id=fb.id, fighter_b_id=fa.id).first()
+                session.query(Fight).filter_by(
+                    event_id=event.id, fighter_a_id=fa.id, fighter_b_id=fb.id
+                ).first() or
+                session.query(Fight).filter_by(
+                    event_id=event.id, fighter_a_id=fb.id, fighter_b_id=fa.id
+                ).first()
             )
             if not fight_obj:
                 fight_obj = Fight(

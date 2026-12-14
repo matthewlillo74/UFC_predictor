@@ -61,6 +61,24 @@ def audit(session) -> dict:
     db_predictions_without_csv_row = sorted(db_key_set - csv_key_set)
     rows_without_odds = sum(not (row.get("odds_favorite") or "").strip() for row in csv_rows)
 
+    # A global fighter-pair match is useful for diagnosing historical damage,
+    # but it is not safe to use as a repair key: the same matchup can happen
+    # more than once. Report it separately from exact event-scoped coverage.
+    global_unique_matches = 0
+    global_event_mismatches = 0
+    global_unmatched = 0
+    for row in csv_rows:
+        key = _key("", row.get("fighter_a", ""), row.get("fighter_b", ""))[1]
+        candidates = {
+            db_key[0] for db_key in db_keys if db_key[1] == key
+        }
+        if len(candidates) == 1:
+            global_unique_matches += 1
+            if row.get("event", "").strip() not in candidates:
+                global_event_mismatches += 1
+        elif not candidates:
+            global_unmatched += 1
+
     return {
         "csv_rows": len(csv_rows),
         "csv_events": len({row.get("event", "").strip() for row in csv_rows if row.get("event")}),
@@ -70,6 +88,9 @@ def audit(session) -> dict:
         "db_events": len({event.name for _, _, event in db_predictions}),
         "csv_keys_without_db_prediction": len(rows_without_db_prediction),
         "db_keys_without_csv_row": len(db_predictions_without_csv_row),
+        "global_unique_fighter_matches": global_unique_matches,
+        "global_event_mismatches": global_event_mismatches,
+        "global_unmatched_fighter_pairs": global_unmatched,
         "duplicate_examples": [list(key) for key in duplicate_csv_keys[:10]],
         "csv_only_examples": [list(key) for key in rows_without_db_prediction[:10]],
         "db_only_examples": [list(key) for key in db_predictions_without_csv_row[:10]],
@@ -99,6 +120,9 @@ def main() -> int:
     print(f"  CSV rows without odds:        {report['csv_rows_without_odds']}")
     print(f"  CSV keys missing from DB:     {report['csv_keys_without_db_prediction']}")
     print(f"  DB keys missing from CSV:     {report['db_keys_without_csv_row']}")
+    print(f"  Unique fighter-pair matches:  {report['global_unique_fighter_matches']}")
+    print(f"  Cross-event matches:          {report['global_event_mismatches']}")
+    print(f"  Unmatched fighter pairs:      {report['global_unmatched_fighter_pairs']}")
     for label in ("duplicate_examples", "csv_only_examples", "db_only_examples"):
         examples = report[label]
         if examples:
