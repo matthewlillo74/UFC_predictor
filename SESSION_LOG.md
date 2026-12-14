@@ -1788,3 +1788,22 @@ No schema changes were made, and the information remains display-only.
 
 **Verified:** Dashboard Python compilation passed, `git diff --check` passed, and all
 23 unit tests pass.
+
+---
+
+## 2026-12-13 — Added read-only reconciliation report and fixed odds rematch lookup
+
+**What:** Added [`reconcile_prediction_logging.py`](scripts/reconcile_prediction_logging.py),
+which classifies every live-log row without modifying data. The current report has 238
+exact event matches, 4 unique fighter-pair matches attached to another event, 0
+ambiguous matches, and 106 unmatched rows. The four cross-event rows are explicitly
+printed for review rather than automatically relinked.
+
+The broader lookup sweep found the same event-scoping risk in odds capture. Updated the
+normal pipeline, shared [`odds_scraper.py`](src/ingestion/odds_scraper.py) storage, and
+[`maybe_capture_closing.py`](scripts/maybe_capture_closing.py) to select the newest
+event-scoped unresolved fight for a matched odds pair. This prevents a rematch from
+receiving a prior event's odds.
+
+**Verified:** Reconciliation is read-only; affected modules compile; `git diff --check`
+passes; and all 23 unit tests pass.

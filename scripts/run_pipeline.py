@@ -282,11 +282,13 @@ def step_fetch_odds(session, skip: bool = False) -> list:
                 continue
             fight = (
                 session.query(Fight)
+                .join(Event, Fight.event_id == Event.id)
                 .filter(
                     ((Fight.fighter_a_id == fo["fighter_a_id"]) & (Fight.fighter_b_id == fo["fighter_b_id"]))
                     | ((Fight.fighter_a_id == fo["fighter_b_id"]) & (Fight.fighter_b_id == fo["fighter_a_id"])),
                     Fight.winner_id.is_(None),
                 )
+                .order_by(Event.date.desc(), Fight.id.desc())
                 .first()
             )
             if fight is None:

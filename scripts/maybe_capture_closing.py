@@ -56,7 +56,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime, timedelta, timezone
 from loguru import logger
 
-from src.database import init_db, get_session, Fight, BettingOdds
+from src.database import init_db, get_session, Event, Fight, BettingOdds
 from src.ingestion.odds_scraper import fetch_mma_odds, parse_odds_response, match_odds_to_db_fighters, store_odds
 
 # See module docstring for why this is a wide window with a deadline
@@ -76,11 +76,13 @@ def _confirmed_upcoming_fight_ids(session, matched_odds: list[dict]) -> dict:
         fa_id, fb_id = fo["fighter_a_id"], fo["fighter_b_id"]
         fight = (
             session.query(Fight)
+            .join(Event, Fight.event_id == Event.id)
             .filter(
                 Fight.winner_id.is_(None),
                 ((Fight.fighter_a_id == fa_id) & (Fight.fighter_b_id == fb_id))
                 | ((Fight.fighter_a_id == fb_id) & (Fight.fighter_b_id == fa_id)),
             )
+            .order_by(Event.date.desc(), Fight.id.desc())
             .first()
         )
         if fight:

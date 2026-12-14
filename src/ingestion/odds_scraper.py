@@ -214,7 +214,7 @@ def store_odds(odds_fights: list[dict], db_session, is_opening: bool = False, is
 
     Returns number of rows stored.
     """
-    from src.database import BettingOdds, Fight
+    from src.database import BettingOdds, Event, Fight
     from sqlalchemy import and_
 
     stored = 0
@@ -225,6 +225,7 @@ def store_odds(odds_fights: list[dict], db_session, is_opening: bool = False, is
         # Find the fight in our DB
         fight = (
             db_session.query(Fight)
+            .join(Event, Fight.event_id == Event.id)
             .filter(
                 and_(
                     Fight.fighter_a_id == fight_odds["fighter_a_id"],
@@ -232,6 +233,7 @@ def store_odds(odds_fights: list[dict], db_session, is_opening: bool = False, is
                     Fight.winner_id == None,  # upcoming fights only
                 )
             )
+            .order_by(Event.date.desc(), Fight.id.desc())
             .first()
         )
 
@@ -239,6 +241,7 @@ def store_odds(odds_fights: list[dict], db_session, is_opening: bool = False, is
         if not fight:
             fight = (
                 db_session.query(Fight)
+                .join(Event, Fight.event_id == Event.id)
                 .filter(
                     and_(
                         Fight.fighter_a_id == fight_odds["fighter_b_id"],
@@ -246,6 +249,7 @@ def store_odds(odds_fights: list[dict], db_session, is_opening: bool = False, is
                         Fight.winner_id == None,
                     )
                 )
+                .order_by(Event.date.desc(), Fight.id.desc())
                 .first()
             )
 
