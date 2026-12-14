@@ -1701,6 +1701,20 @@ and should govern future betting decisions.
 
 ---
 
+## 2026-12-13 — Added database publication guardrails
+
+**What:** Added SQLite-native `PRAGMA integrity_check` validation to
+[`check_data_integrity.py`](scripts/check_data_integrity.py). Daily, closing-odds, and
+live-results workflows now validate the database before their commit step; the daily
+workflow explicitly blocks publication when repair or integrity validation fails.
+
+**Verified:** 20 unit tests pass, compilation passes, YAML parses, and the live database
+passes both native SQLite and application-level integrity checks. The actual move away
+from Git-tracked SQLite remains pending a durable storage choice; `DATABASE_URL` already
+provides the configuration boundary for that migration.
+
+---
+
 ## 2026-12-13 — Added conservative bankroll sizing
 
 **What:** Added fractional-Kelly sizing to

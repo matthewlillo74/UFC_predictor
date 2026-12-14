@@ -102,6 +102,14 @@ jobs:
         run: python scripts/email_report.py
         continue-on-error: true
 
+      - name: Block database publish if integrity failed
+        if: |
+          steps.repair_incomplete.outcome == 'failure' ||
+          steps.integrity_check.outcome == 'failure'
+        run: |
+          echo "Database publication blocked because repair or integrity validation failed."
+          exit 1
+
       - name: Commit and push if anything changed
         run: |
           git config user.name "github-actions[bot]"

@@ -40,10 +40,17 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from loguru import logger
+from sqlalchemy import text
 
 from src.database import init_db, get_session, Event, Fight
 
 STUCK_THRESHOLD_DAYS = 5
+
+
+def check_sqlite_integrity(session) -> list[str]:
+    """Run SQLite's native page/index integrity check."""
+    result = session.execute(text("PRAGMA integrity_check")).scalar()
+    return [] if result == "ok" else [f"SQLite integrity_check returned: {result}"]
 
 
 def check_duplicate_fights(session) -> list[str]:
@@ -87,7 +94,7 @@ def main() -> bool:
     init_db()
     session = get_session()
 
-    problems = check_duplicate_fights(session) + check_stuck_events(session)
+    problems = check_sqlite_integrity(session) + check_duplicate_fights(session) + check_stuck_events(session)
     session.close()
 
     if not problems:

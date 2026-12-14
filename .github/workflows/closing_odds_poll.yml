@@ -72,6 +72,10 @@ jobs:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: python scripts/maybe_capture_closing.py
 
+      - name: Validate database before publishing
+        if: steps.check_event.outputs.has_event == 'true'
+        run: python scripts/check_data_integrity.py
+
       - name: Commit and push if the DB changed
         if: steps.check_event.outputs.has_event == 'true'
         run: |
