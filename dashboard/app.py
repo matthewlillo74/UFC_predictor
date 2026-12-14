@@ -636,7 +636,7 @@ def page_fighter_compare(session):
     st.markdown("# ⚔️ Fighter Matchup Tool")
     st.markdown("Simulate any matchup — current or hypothetical")
 
-    from src.database import Fighter as FighterModel
+    from src.database import Fighter as FighterModel, FighterStats
     from src.ingestion.data_loader import normalize_name
 
     all_fighters = session.query(FighterModel).order_by(FighterModel.name).all()
@@ -685,6 +685,49 @@ def page_fighter_compare(session):
                     st.metric(fa_name, f"{elo_a:.0f}", delta=f"{elo_a - elo_b:+.0f} vs opponent")
                 with col2:
                     st.metric(fb_name, f"{elo_b:.0f}", delta=f"{elo_b - elo_a:+.0f} vs opponent")
+
+                # Read-only current snapshots: this gives the user context for
+                # their own judgment without feeding manual opinions back into
+                # model predictions or contaminating evaluation.
+                def latest_stats(fighter_id):
+                    return (session.query(FighterStats)
+                            .filter_by(fighter_id=fighter_id)
+                            .order_by(FighterStats.as_of_date.desc(), FighterStats.id.desc())
+                            .first())
+
+                stats_a = latest_stats(fa_obj.id)
+                stats_b = latest_stats(fb_obj.id)
+                st.markdown("### Fighter statistics (latest stored snapshot)")
+                stat_rows = []
+                stat_specs = [
+                    ("Record", lambda s, f: f"{s.wins or 0}-{s.losses or 0}-{s.draws or 0}"),
+                    ("UFC fights", lambda s, f: s.ufc_fights or 0),
+                    ("Win rate", lambda s, f: f"{(s.win_rate or 0):.1%}"),
+                    ("Recent win rate", lambda s, f: f"{(s.recent_win_rate or 0):.1%}"),
+                    ("Win streak", lambda s, f: s.win_streak or 0),
+                    ("SLpM", lambda s, f: f"{(s.slpm or 0):.2f}"),
+                    ("Str. accuracy", lambda s, f: f"{(s.strike_accuracy or 0):.1%}"),
+                    ("Str. absorbed/min", lambda s, f: f"{(s.sapm or 0):.2f}"),
+                    ("Str. defense", lambda s, f: f"{(s.strike_defense or 0):.1%}"),
+                    ("TD avg / 15 min", lambda s, f: f"{(s.td_avg or 0):.2f}"),
+                    ("TD accuracy", lambda s, f: f"{(s.td_accuracy or 0):.1%}"),
+                    ("TD defense", lambda s, f: f"{(s.td_defense or 0):.1%}"),
+                    ("Submission avg", lambda s, f: f"{(s.sub_avg or 0):.2f}"),
+                    ("Finish rate", lambda s, f: f"{(s.finish_rate or 0):.1%}"),
+                    ("Avg opponent Elo", lambda s, f: f"{(s.avg_opponent_elo or 0):.0f}"),
+                ]
+                for label, formatter in stat_specs:
+                    stat_rows.append({
+                        "Stat": label,
+                        fa_name: formatter(stats_a, fa_obj) if stats_a else "N/A",
+                        fb_name: formatter(stats_b, fb_obj) if stats_b else "N/A",
+                    })
+                st.dataframe(pd.DataFrame(stat_rows), hide_index=True, width="stretch")
+
+                st.caption(
+                    "These are the latest stored database snapshots. They are informational only; "
+                    "your judgment is not recorded as a model feature or evaluation result."
+                )
         else:
             st.error("Could not find one or both fighters in the database")
 

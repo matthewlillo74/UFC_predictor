@@ -128,7 +128,7 @@ def _find_matching_fight(session, event: Event, fighter_a: Fighter, fighter_b: F
     )
 
 
-def _send_email(subject: str, body: str):
+def _send_email(subject: str, body: str) -> bool:
     gmail_address = os.getenv("GMAIL_ADDRESS", "")
     gmail_app_password = os.getenv("GMAIL_APP_PASSWORD", "")
     to_address = os.getenv("REPORT_EMAIL_TO", gmail_address)
@@ -136,7 +136,7 @@ def _send_email(subject: str, body: str):
     if not gmail_address or not gmail_app_password:
         logger.warning("GMAIL_ADDRESS / GMAIL_APP_PASSWORD not set — skipping email, "
                         "printing instead:\n" + body)
-        return
+        return False
 
     msg = MIMEText(body, "plain")
     msg["Subject"] = subject
@@ -149,6 +149,7 @@ def _send_email(subject: str, body: str):
         server.send_message(msg)
 
     logger.success(f"Card summary emailed: {subject}")
+    return True
 
 
 def _fighter_name_by_id(fighter_id, fa: Fighter, fb: Fighter) -> str:
@@ -239,8 +240,10 @@ def main():
             return
         logger.info(f"'{event.name}' was already fully resolved from a prior run — sending summary now")
         subject, body = _format_event_summary_email(session, event)
-        _send_email(subject, body)
-        _mark_event_emailed(event.id)
+        if _send_email(subject, body):
+            _mark_event_emailed(event.id)
+        else:
+            logger.warning("Card summary was not sent; leaving event eligible for retry")
         session.close()
         return
 
@@ -294,8 +297,10 @@ def main():
     if str(event.id) not in emailed_events and _event_fully_resolved(session, event):
         logger.info(f"'{event.name}' is fully resolved — sending card summary")
         subject, body = _format_event_summary_email(session, event)
-        _send_email(subject, body)
-        _mark_event_emailed(event.id)
+        if _send_email(subject, body):
+            _mark_event_emailed(event.id)
+        else:
+            logger.warning("Card summary was not sent; leaving event eligible for retry")
 
     session.close()
 

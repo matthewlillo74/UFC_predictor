@@ -56,7 +56,7 @@ def _load_log_live_results_module():
     return mod
 
 
-def _send_email(subject: str, body: str):
+def _send_email(subject: str, body: str) -> bool:
     gmail_address = os.getenv("GMAIL_ADDRESS", "")
     gmail_app_password = os.getenv("GMAIL_APP_PASSWORD", "")
     to_address = os.getenv("REPORT_EMAIL_TO", gmail_address)
@@ -64,7 +64,7 @@ def _send_email(subject: str, body: str):
     if not gmail_address or not gmail_app_password:
         logger.warning("GMAIL_ADDRESS / GMAIL_APP_PASSWORD not set — skipping email, "
                         "printing report instead:\n" + body)
-        return
+        return False
 
     msg = MIMEText(body, "plain")
     msg["Subject"] = subject
@@ -77,6 +77,7 @@ def _send_email(subject: str, body: str):
         server.send_message(msg)
 
     logger.success(f"Report emailed to {to_address}")
+    return True
 
 
 def main():
@@ -114,7 +115,12 @@ def main():
         logger.warning(f"print_report produced no output for '{latest_event}' — skipping email")
         return
 
-    _send_email(subject=f"UFC Predictor results: {latest_event}", body=body)
+    sent = _send_email(subject=f"UFC Predictor results: {latest_event}", body=body)
+
+    if not sent:
+        logger.warning(f"Report for '{latest_event}' was not sent; leaving it eligible for retry")
+        session.close()
+        return
 
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATE_PATH.write_text(latest_event, encoding="utf-8")

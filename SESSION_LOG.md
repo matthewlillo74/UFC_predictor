@@ -1725,3 +1725,32 @@ coverage for positive-value and negative-value examples.
 
 **Verified:** 19 unit tests pass, compilation passes, and a sample analysis returns no
 bankroll recommendation when the model edge is below the configured threshold.
+
+---
+
+## 2026-12-13 — Audited prediction logging and repaired email delivery state
+
+**What:** Audited the historical live-results CSV against database predictions and
+found that the two stores are not currently a complete one-to-one audit trail: the CSV
+contains 348 rows across 30 events, while the database contains 246 predictions across
+27 events. The CSV has no duplicate fight keys, but 110 CSV keys are absent from the
+current database and 8 database keys are absent from the CSV. Also, 141 CSV rows have
+no sportsbook odds, so historical betting/ROI conclusions must be treated as partial.
+Added the read-only [`audit_prediction_logging.py`](scripts/audit_prediction_logging.py)
+command to reproduce these checks, with an optional `--strict` mode for future CI use.
+
+Fixed [`email_report.py`](scripts/email_report.py) and
+[`live_results_poll.py`](scripts/live_results_poll.py) so an event is marked emailed
+only after SMTP succeeds. Missing credentials now leave the event eligible for retry.
+Constrained [`log_live_results.py`](scripts/log_live_results.py)'s duplicate-fight
+fallback to the same event, preventing repeated matchups from borrowing predictions
+from another event. Added delivery tests in
+[`test_email_delivery.py`](tests/test_email_delivery.py).
+
+Added current stored fighter-stat snapshots to the existing Fighter Matchup page in
+[`dashboard/app.py`](dashboard/app.py), including record, form, striking, grappling,
+finishing, and opponent-Elo context. This is read-only context and does not become a
+model feature or evaluation input.
+
+**Verified:** The audit command reproduced the mismatch without mutating data; Python
+compilation passed; all 23 tests pass; and the database integrity check remains clean.

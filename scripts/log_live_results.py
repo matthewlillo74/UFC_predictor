@@ -122,19 +122,17 @@ def score_event(session, event_name: str):
         # Primary lookup: by fight_id (works when pipeline ran correctly)
         pred = session.query(Prediction).filter_by(fight_id=fight.id).first()
 
-        # Fallback: find prediction by fighter IDs across any fight row
-        # This handles the case where the pipeline scraped the event twice,
-        # creating new fight IDs after predictions were already stored
-        # Fallback: find prediction by fighter IDs across any fight row
-        # This handles the case where the pipeline scraped the event twice,
-        # creating new fight IDs after predictions were already stored
+        # Fallback: find a prediction attached to a duplicate fight row for
+        # this same event. Never borrow a prediction from another event that
+        # happens to repeat the same matchup.
         if not pred:
-            # Find all fights with these two fighters
             sibling_fights = session.query(Fight).filter(
+                Fight.event_id == event.id,
                 Fight.fighter_a_id == fight.fighter_a_id,
                 Fight.fighter_b_id == fight.fighter_b_id,
             ).all()
             sibling_fights += session.query(Fight).filter(
+                Fight.event_id == event.id,
                 Fight.fighter_a_id == fight.fighter_b_id,
                 Fight.fighter_b_id == fight.fighter_a_id,
             ).all()
