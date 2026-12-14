@@ -7,6 +7,22 @@ Format per entry: date, one-line summary, files touched, why, verification statu
 
 ---
 
+## 2026-12-14 — Added tale-of-the-tape context and deduplicated model explanations
+
+**What:** Expanded each fight card's [`dashboard/app.py`](dashboard/app.py) display with
+a `Tale of the tape & recent form` panel containing age, record, height, reach, stance,
+UFC experience, layoff, and the last three completed fights for each fighter, including
+date, opponent, result, method, round, and finish time.
+
+The Key factors section now removes overlapping age/age-versus-peak statements when the
+ages are within one year, and translates additional model fields such as average
+opponent Elo, leg-strike share, ground-strike share, finishing profile, and win streak
+into concrete values. It now explicitly explains that these are per-fight model
+contributions, not statistical significance tests.
+
+**Verified:** Database-backed dashboard helper smoke test passed, dashboard compilation
+passed, all 32 unit tests passed, and `git diff --check` passed.
+
 ## 2026-12-14 — Made dashboard model factors human-readable and fixed stray HTML
 
 **What:** Updated [`dashboard/app.py`](dashboard/app.py) so the Key factors expander no

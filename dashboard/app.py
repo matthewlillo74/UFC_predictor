@@ -291,7 +291,7 @@ def _render_fighter_profile(fighter, stats, as_of=None):
 
 def _fighter_context(session, fighter, as_of=None):
     """Load the concrete facts used to translate model factors for the UI."""
-    from src.database import EloRating, Fight, FighterStats
+    from src.database import EloRating, Fight, Fighter, FighterStats
 
     as_of = as_of or datetime.utcnow()
     stats = (session.query(FighterStats)
@@ -312,6 +312,24 @@ def _fighter_context(session, fighter, as_of=None):
     elo = elo_rows[0].rating if elo_rows else 1500
     peak_elo = max((row.rating for row in elo_rows), default=elo)
     age = _fighter_age(fighter, as_of)
+    recent_rows = []
+    for fight in recent:
+        opponent_id = (fight.fighter_b_id if fight.fighter_a_id == fighter.id
+                       else fight.fighter_a_id)
+        opponent = session.get(Fighter, opponent_id)
+        result = "Draw/NC" if fight.winner_id is None else (
+            "Win" if fight.winner_id == fighter.id else "Loss"
+        )
+        method = (fight.method or "").replace("_", "/")
+        recent_rows.append({
+            "Date": fight.fight_date.date().isoformat() if fight.fight_date else "N/A",
+            "Opponent": opponent.name if opponent else "Unknown",
+            "Result": result,
+            "Method": method,
+            "Round": fight.finish_round or "N/A",
+            "Time": fight.finish_time or "N/A",
+            "Event": fight.event.name if fight.event else "",
+        })
     return {
         "fighter": fighter,
         "stats": stats,
@@ -319,6 +337,7 @@ def _fighter_context(session, fighter, as_of=None):
         "elo": elo,
         "peak_elo": peak_elo,
         "age": float(age) if age != "N/A" else None,
+        "recent_rows": recent_rows,
     }
 
 
@@ -353,6 +372,8 @@ def _humanize_factor(factor, fighter_name, other_name, context, other_context):
         age = context.get("age")
         other_age = other_context.get("age")
         if age is not None and other_age is not None:
+            if abs(age - other_age) < 1.0:
+                return None
             return f"{fighter_name} is {age:.1f} years old; {other_name} is {other_age:.1f}."
     if "height" in label:
         a = context["fighter"].height_cm
@@ -368,6 +389,21 @@ def _humanize_factor(factor, fighter_name, other_name, context, other_context):
         return f"Career win rate: {fighter_name} {(stats.win_rate or 0):.0%} vs {other_name} {(other_stats.win_rate or 0):.0%}."
     if "recent finish rate" in label and stats and other_stats:
         return f"Recent finish rate: {fighter_name} {(stats.recent_finish_rate or 0):.0%} vs {other_name} {(other_stats.recent_finish_rate or 0):.0%}."
+    if "avg opponent elo" in label and stats and other_stats:
+        return (f"Strength of schedule: {fighter_name}'s average opponent Elo is "
+                f"{(stats.avg_opponent_elo or 0):.0f} vs {other_name}'s {(other_stats.avg_opponent_elo or 0):.0f}.")
+    if "leg strike rate" in label and stats and other_stats:
+        return (f"Leg-strike share: {fighter_name} {(stats.leg_strike_rate or 0):.1%} vs "
+                f"{other_name} {(other_stats.leg_strike_rate or 0):.1%} of landed strikes.")
+    if "ground strike share" in label and stats and other_stats:
+        return (f"Ground-strike share: {fighter_name} {(stats.ground_strike_share or 0):.1%} vs "
+                f"{other_name} {(other_stats.ground_strike_share or 0):.1%}.")
+    if "style finisher" in label and stats and other_stats:
+        return (f"Finishing profile: {fighter_name} {(stats.style_finisher or 0):.2f} vs "
+                f"{other_name} {(other_stats.style_finisher or 0):.2f} model finishing score.")
+    if "win streak" in label and stats and other_stats:
+        return (f"Current streak: {fighter_name} {stats.win_streak or 0:+d} vs "
+                f"{other_name} {other_stats.win_streak or 0:+d} fights.")
     if "durability" in label and stats and other_stats:
         return (f"Strikes absorbed per minute: {fighter_name} {(stats.sapm or 0):.2f} vs "
                 f"{other_name} {(other_stats.sapm or 0):.2f}; lower is generally better.")
@@ -383,6 +419,19 @@ def _humanize_factor(factor, fighter_name, other_name, context, other_context):
     if "recent" in label or "momentum" in label:
         return _recent_form_sentence(fighter_name, context)
     return f"The model sees an advantage for {fighter_name} in {label}."
+
+
+def _humanized_factors(factors, fighter_name, other_name, context, other_context):
+    """Translate factors and remove duplicate/near-duplicate explanations."""
+    seen = set()
+    readable = []
+    for factor in factors[:5]:
+        text = _humanize_factor(factor, fighter_name, other_name, context, other_context)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        readable.append(text)
+    return readable
 
 
 # ── Components ────────────────────────────────────────────────────────────────
@@ -515,6 +564,36 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
         st.markdown(f"*{summary}*")
         st.markdown("")
 
+        if fighter_context and fa in fighter_context and fb in fighter_context:
+            with st.expander("Tale of the tape & recent form"):
+                context_a = fighter_context[fa]
+                context_b = fighter_context[fb]
+                st.caption("Stored fighter facts and completed-fight history available before this matchup.")
+                tape_rows = []
+                for label, value_a, value_b in [
+                    ("Age", f"{context_a['age']:.1f}" if context_a["age"] is not None else "N/A",
+                     f"{context_b['age']:.1f}" if context_b["age"] is not None else "N/A"),
+                    ("Record", f"{context_a['fighter'].wins or 0}-{context_a['fighter'].losses or 0}-{context_a['fighter'].draws or 0}",
+                     f"{context_b['fighter'].wins or 0}-{context_b['fighter'].losses or 0}-{context_b['fighter'].draws or 0}"),
+                    ("Height", _fighter_height(context_a['fighter'].height_cm), _fighter_height(context_b['fighter'].height_cm)),
+                    ("Reach", f"{context_a['fighter'].reach_cm / 2.54:.1f} in" if context_a['fighter'].reach_cm else "N/A",
+                     f"{context_b['fighter'].reach_cm / 2.54:.1f} in" if context_b['fighter'].reach_cm else "N/A"),
+                    ("Stance", context_a['fighter'].stance or "N/A", context_b['fighter'].stance or "N/A"),
+                    ("UFC fights", str(context_a['stats'].ufc_fights or 0) if context_a['stats'] else "N/A",
+                     str(context_b['stats'].ufc_fights or 0) if context_b['stats'] else "N/A"),
+                    ("Last fight", f"{context_a['stats'].days_since_last_fight} days ago" if context_a['stats'] and context_a['stats'].days_since_last_fight is not None else "N/A",
+                     f"{context_b['stats'].days_since_last_fight} days ago" if context_b['stats'] and context_b['stats'].days_since_last_fight is not None else "N/A"),
+                ]:
+                    tape_rows.append({"Stat": label, fa: value_a, fb: value_b})
+                st.dataframe(pd.DataFrame(tape_rows), hide_index=True, width="stretch")
+                form_a, form_b = st.columns(2)
+                with form_a:
+                    st.markdown(f"**{fa}** — {_recent_form_sentence(fa, context_a)}")
+                    st.dataframe(pd.DataFrame(context_a["recent_rows"][:3]), hide_index=True, width="stretch")
+                with form_b:
+                    st.markdown(f"**{fb}** — {_recent_form_sentence(fb, context_b)}")
+                    st.dataframe(pd.DataFrame(context_b["recent_rows"][:3]), hide_index=True, width="stretch")
+
         # Method + round breakdown
         col_m, col_r = st.columns(2)
         with col_m:
@@ -568,6 +647,11 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
 
         # Key factors expander
         with st.expander("Key factors"):
+            st.caption(
+                "These are the largest per-fight model contributions, not independent "
+                "statistical significance tests. A factor is more trustworthy when it "
+                "keeps helping across many dated fights and improves out-of-sample results."
+            )
             col_fa, col_fb = st.columns(2)
             factors_a = explanation.get(f"factors_favoring_{fa}", [])
             factors_b = explanation.get(f"factors_favoring_{fb}", [])
@@ -575,15 +659,15 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
             context_b = (fighter_context or {}).get(fb)
             with col_fa:
                 st.markdown(f"**{fa}**")
-                for f_ in factors_a[:5]:
-                    text = (_humanize_factor(f_, fa, fb, context_a, context_b)
-                            if context_a and context_b else f_)
+                readable_a = (_humanized_factors(factors_a, fa, fb, context_a, context_b)
+                              if context_a and context_b else factors_a[:5])
+                for text in readable_a:
                     st.markdown(f"+ {text}")
             with col_fb:
                 st.markdown(f"**{fb}**")
-                for f_ in factors_b[:5]:
-                    text = (_humanize_factor(f_, fb, fa, context_b, context_a)
-                            if context_a and context_b else f_)
+                readable_b = (_humanized_factors(factors_b, fb, fa, context_b, context_a)
+                              if context_a and context_b else factors_b[:5])
+                for text in readable_b:
                     st.markdown(f"+ {text}")
 
             if odds_data and abs(edge) > 0.01:
