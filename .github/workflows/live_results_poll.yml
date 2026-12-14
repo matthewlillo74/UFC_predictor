@@ -43,9 +43,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ufc-predictor-db-writes
+  cancel-in-progress: false
+
 jobs:
   poll-live-results:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +60,7 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt
 
       - name: Check whether there's a UFC event this weekend (skip everything else if not)
         id: check_event
@@ -85,13 +90,20 @@ jobs:
           else
             git add -f data/ufc_predictor.db data/predictions/
             git commit -m "chore: live results update [automated]"
-            # Retry on push rejection -- three workflow files independently
-            # commit to this same DB file and can genuinely overlap during
-            # the live-event window (confirmed 2026-07-25 for the other two).
-            # A single pull+push attempt has no way to recover from that.
+            # Keep a small retry for an external/manual push, but always abort
+            # an interrupted rebase and fail loudly if every attempt fails.
+            pushed=false
             for i in 1 2 3 4 5; do
-              git pull --rebase origin main && git push origin main && break
-              echo "Push attempt $i failed (likely a race with another workflow) -- retrying"
+              git rebase --abort 2>/dev/null || true
+              if git pull --rebase origin main && git push origin main; then
+                pushed=true
+                break
+              fi
+              echo "Push attempt $i failed -- retrying"
               sleep $((RANDOM % 10 + 5))
             done
+            if [ "$pushed" != "true" ]; then
+              echo "Unable to publish the live-results changes after 5 attempts"
+              exit 1
+            fi
           fi

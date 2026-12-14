@@ -1627,3 +1627,18 @@ editor diagnostics report no errors.
 **Verified:** Live UFCStats scraping now finds 6 upcoming events; the first upcoming card
 loads successfully with 13 fights, and all scraped fighter URLs are absolute. Added a
 relative-link regression test. All 12 unit tests pass and py_compile passes.
+
+---
+
+## 2026-12-13 — Hardened GitHub Actions database publishing
+
+**What:** Reviewed [`.github/workflows/`](.github/workflows/) and found that the daily
+pipeline, live-results poller, and closing-odds poller can all commit the tracked SQLite
+database. Added one repository-wide concurrency group so independent workflow runs do not
+create conflicting binary-DB commits. Added timeouts to the polling jobs, switched
+dependency installation to `python -m pip`, and made every publish retry abort stale
+rebases and fail the job if all attempts fail instead of silently reporting success.
+
+**Verified:** All workflow diffs pass `git diff --check`. The repository has no
+`actionlint` or `yamllint` executable installed, so the workflows still need a GitHub
+Actions run (or a local actionlint installation) for full platform-specific validation.

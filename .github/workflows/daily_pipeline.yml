@@ -28,6 +28,12 @@ on:
 permissions:
   contents: write
 
+# The pipeline, fallback, live-results, and closing-odds workflows all write
+# the tracked SQLite database. Serialize separate workflow runs repository-wide.
+concurrency:
+  group: ufc-predictor-db-writes
+  cancel-in-progress: false
+
 jobs:
   run-pipeline:
     # Only the main daily cron (or a manual trigger) runs the full pipeline —
@@ -46,7 +52,7 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt
 
       # Steps below use continue-on-error so one hiccup (e.g. a scoring edge
       # case, a transient email failure) doesn't block the rest of the run —
@@ -100,16 +106,22 @@ jobs:
           else
             git add -f data/ufc_predictor.db data/processed/ data/predictions/ models_saved/
             git commit -m "chore: daily pipeline run [automated]"
-            # Retry on push rejection -- three workflow files independently
-            # commit to data/ufc_predictor.db and can genuinely overlap
-            # during the live-event window. A single pull+push attempt has
-            # no way to recover from a collision; retrying with a fresh
-            # rebase does.
+            # Keep a small retry for an external/manual push, but always abort
+            # an interrupted rebase and fail loudly if every attempt fails.
+            pushed=false
             for i in 1 2 3 4 5; do
-              git pull --rebase origin main && git push origin main && break
-              echo "Push attempt $i failed (likely a race with another workflow) -- retrying"
+              git rebase --abort 2>/dev/null || true
+              if git pull --rebase origin main && git push origin main; then
+                pushed=true
+                break
+              fi
+              echo "Push attempt $i failed -- retrying"
               sleep $((RANDOM % 10 + 5))
             done
+            if [ "$pushed" != "true" ]; then
+              echo "Unable to publish the daily pipeline changes after 5 attempts"
+              exit 1
+            fi
           fi
 
       - name: Fail the job if anything errored (restores GitHub's default failure email)
@@ -163,6 +175,7 @@ jobs:
     # would burn an Odds API call every trigger, every day, forever,
     # regardless of whether there's ever a card to check for.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -172,7 +185,7 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt
 
       - name: Check whether there's a UFC event this weekend (skip everything else if not)
         id: check_event
@@ -199,17 +212,20 @@ jobs:
           else
             git add -f data/ufc_predictor.db
             git commit -m "chore: closing-odds fallback capture [automated]"
-            # Retry on push rejection -- confirmed 2026-07-25: this job's
-            # push collided with closing_odds_poll.yml's, which fired 8
-            # minutes earlier the same day. needs+if:always() above only
-            # sequences this job against run-pipeline WITHIN this workflow
-            # file; it does nothing against the other two workflow files
-            # also writing to this same DB, which is the collision that
-            # actually happened. A single pull+push attempt can't recover
-            # from that; retrying with a fresh rebase does.
+            # Keep a small retry for an external/manual push, but always abort
+            # an interrupted rebase and fail loudly if every attempt fails.
+            pushed=false
             for i in 1 2 3 4 5; do
-              git pull --rebase origin main && git push origin main && break
-              echo "Push attempt $i failed (likely a race with another workflow) -- retrying"
+              git rebase --abort 2>/dev/null || true
+              if git pull --rebase origin main && git push origin main; then
+                pushed=true
+                break
+              fi
+              echo "Push attempt $i failed -- retrying"
               sleep $((RANDOM % 10 + 5))
             done
+            if [ "$pushed" != "true" ]; then
+              echo "Unable to publish the fallback closing-odds changes after 5 attempts"
+              exit 1
+            fi
           fi
