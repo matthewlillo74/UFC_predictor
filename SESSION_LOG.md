@@ -7,6 +7,19 @@ Format per entry: date, one-line summary, files touched, why, verification statu
 
 ---
 
+## 2026-12-14 — Added an independent workflow watchdog for unattended operation
+
+**What:** Added [`workflow_watchdog.yml`](.github/workflows/workflow_watchdog.yml), a
+daily GitHub Actions check that queries the GitHub API for the latest completed
+`daily_pipeline.yml` run. It fails if no completed run exists, the latest run is older
+than 48 hours, or the latest run did not succeed. This covers the failure mode that
+the data workflows themselves cannot detect: scheduled execution stopping entirely.
+
+**Verified:** The workflow is read-only with `actions: read` and `contents: read`
+permissions, has a five-minute timeout, and supports manual dispatch. Local YAML
+whitespace validation passes. GitHub-hosted execution remains the final platform-level
+validation because the repository does not have a local actionlint installation.
+
 ## 2026-08-09 — Fixed calibration properly (not just disabled it) and re-enabled it
 
 **What:** follow-up to the "what if we had a ton of free time" conversation — user picked

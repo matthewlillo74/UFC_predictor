@@ -1,0 +1,56 @@
+name: Watch scheduled pipeline health
+
+# GitHub scheduled workflows are best-effort. The data workflows already fail
+# loudly when they run, but this independent check catches a workflow that has
+# stopped running altogether or has been failing repeatedly.
+on:
+  schedule:
+    - cron: "30 15 * * *" # 15:30 UTC, after the daily pipeline's 14:00 UTC run
+  workflow_dispatch: {}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  check-daily-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify recent successful daily pipeline run
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const maxAgeHours = 48;
+            const response = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'daily_pipeline.yml',
+              branch: 'main',
+              per_page: 20
+            });
+
+            const completedRuns = response.data.workflow_runs
+              .filter(run => run.status === 'completed')
+              .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+
+            if (completedRuns.length === 0) {
+              core.setFailed('No completed daily_pipeline.yml run was found.');
+              return;
+            }
+
+            const latest = completedRuns[0];
+            const ageHours = (Date.now() - new Date(latest.updated_at).getTime()) / 3600000;
+            core.info(`Latest daily pipeline: #${latest.run_number} ${latest.conclusion} at ${latest.updated_at}`);
+
+            if (ageHours > maxAgeHours) {
+              core.setFailed(`Latest daily pipeline run is ${ageHours.toFixed(1)} hours old (limit: ${maxAgeHours}).`);
+              return;
+            }
+
+            if (latest.conclusion !== 'success') {
+              core.setFailed(`Latest daily pipeline run concluded with '${latest.conclusion}'.`);
+              return;
+            }
+
+            core.info('Daily pipeline is running successfully within the freshness window.');
