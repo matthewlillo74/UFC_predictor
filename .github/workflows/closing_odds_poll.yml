@@ -76,6 +76,10 @@ jobs:
         if: steps.check_event.outputs.has_event == 'true'
         run: python scripts/check_data_integrity.py
 
+      - name: Check system health before publishing
+        if: steps.check_event.outputs.has_event == 'true'
+        run: python scripts/system_health.py
+
       - name: Commit and push if the DB changed
         if: steps.check_event.outputs.has_event == 'true'
         run: |

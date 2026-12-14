@@ -32,6 +32,9 @@ jobs:
       - name: Check database integrity
         run: python scripts/check_data_integrity.py
 
+      - name: Check system health
+        run: python scripts/system_health.py
+
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

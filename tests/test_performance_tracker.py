@@ -52,6 +52,19 @@ class PerformanceTrackerTests(unittest.TestCase):
         result = PerformanceTracker(self.session).simulate_roi(min_edge=0.01)
         self.assertIn("error", result)
 
+    def test_roi_does_not_count_extreme_longshot_as_bettable_value(self):
+        self.session.add(BettingOdds(
+            fight_id=self.fight.id,
+            odds_fighter_a=1200,
+            odds_fighter_b=-1200,
+            implied_prob_a=0.08,
+            implied_prob_b=0.92,
+            is_closing=True,
+        ))
+        self.session.commit()
+        result = PerformanceTracker(self.session).simulate_roi(min_edge=0.05)
+        self.assertIn("error", result)
+
     def test_method_breakdown_reports_predicted_and_actual_methods(self):
         breakdown = PerformanceTracker(self.session).get_method_breakdown()
         row = breakdown[breakdown["predicted_method"] == "Decision"].iloc[0]

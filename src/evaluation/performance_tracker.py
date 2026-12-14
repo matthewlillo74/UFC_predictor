@@ -237,7 +237,7 @@ class PerformanceTracker:
         Only bets when model edge exceeds min_edge threshold.
         """
         from src.database import Prediction, Fight, BettingOdds
-        from src.betting.value_detector import american_to_prob
+        from src.betting.value_detector import classify_value
         from sqlalchemy import func
 
         def latest_odds_per_fight(closing_only: bool):
@@ -269,13 +269,21 @@ class PerformanceTracker:
             # Edge is checked on both sides — value isn't always on fighter A, and
             # `pred.was_correct` reflects whether the model's overall favorite won,
             # not whether the specific side we'd bet on (by edge) won.
-            edge_a = pred.prob_fighter_a - (odds.implied_prob_a or 0.5)
-            edge_b = pred.prob_fighter_b - (odds.implied_prob_b or 0.5)
+            value_a = classify_value(
+                pred.prob_fighter_a, odds.implied_prob_a or 0.5,
+                odds.odds_fighter_a, min_edge=min_edge,
+            )
+            value_b = classify_value(
+                pred.prob_fighter_b, odds.implied_prob_b or 0.5,
+                odds.odds_fighter_b, min_edge=min_edge,
+            )
 
-            if edge_a >= min_edge:
-                side, o, edge, won = "A", odds.odds_fighter_a, edge_a, (fight.winner_id == fight.fighter_a_id)
-            elif edge_b >= min_edge:
-                side, o, edge, won = "B", odds.odds_fighter_b, edge_b, (fight.winner_id == fight.fighter_b_id)
+            if value_a["bettable_value"] and (
+                not value_b["bettable_value"] or value_a["edge"] >= value_b["edge"]
+            ):
+                side, o, edge, won = "A", odds.odds_fighter_a, value_a["edge"], (fight.winner_id == fight.fighter_a_id)
+            elif value_b["bettable_value"]:
+                side, o, edge, won = "B", odds.odds_fighter_b, value_b["edge"], (fight.winner_id == fight.fighter_b_id)
             else:
                 continue
 
@@ -304,6 +312,10 @@ class PerformanceTracker:
             "win_rate":      round(wins / len(bets), 4),
             "min_edge_used": min_edge,
             "odds_source": "closing" if closing_only else "latest",
+            "value_guardrails": {
+                "min_upset_prob": 0.25,
+                "max_underdog_odds": 400,
+            },
         }
 
     def print_report(self):

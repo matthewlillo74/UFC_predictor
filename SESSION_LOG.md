@@ -1921,3 +1921,22 @@ Updated the dashboard to use the same classification and added regression tests.
 
 **Verified:** All 31 unit tests pass, affected modules compile, and the dashboard no
 longer labels negative-edge or extreme-longshot selections as ordinary value bets.
+
+---
+
+## 2026-12-14 — Hardened ROI evaluation and unattended health gates
+
+**What:** Aligned [`performance_tracker.py`](src/evaluation/performance_tracker.py)
+with the practical value policy. Closing-odds ROI now excludes extreme longshots using
+the same `BETTABLE_VALUE` guardrails as the dashboard; the current historical sample
+is 112 bets, 64 wins, and +66.77% simulated ROI on closing odds. The older 132-bet
+figure included 20 longshot selections and is no longer the system's primary ROI view.
+
+Added read-only [`system_health.py`](scripts/system_health.py), which checks SQLite
+integrity, duplicate/stuck fights, orphan predictions, production model loading, and
+the presence of method calibration. Daily, closing-odds, and live-results workflows
+now run this gate before publishing database changes; the tests workflow runs it too.
+
+**Verified:** System health reports healthy with the calibrated production model;
+database integrity passes; all 32 unit tests pass; affected modules compile; and
+workflow diffs pass whitespace validation. Migration remains intentionally deferred.

@@ -93,6 +93,10 @@ jobs:
         run: python scripts/check_data_integrity.py
         continue-on-error: true
 
+      - name: System health check (database and production model)
+        id: system_health
+        run: python scripts/system_health.py
+
       - name: Email results report (only sends if a new event was scored)
         id: email_report
         env:
@@ -105,7 +109,8 @@ jobs:
       - name: Block database publish if integrity failed
         if: |
           steps.repair_incomplete.outcome == 'failure' ||
-          steps.integrity_check.outcome == 'failure'
+          steps.integrity_check.outcome == 'failure' ||
+          steps.system_health.outcome == 'failure'
         run: |
           echo "Database publication blocked because repair or integrity validation failed."
           exit 1
@@ -143,7 +148,8 @@ jobs:
           steps.repair_incomplete.outcome == 'failure' ||
           steps.style_vuln.outcome == 'failure' ||
           steps.integrity_check.outcome == 'failure' ||
-          steps.email_report.outcome == 'failure'
+          steps.email_report.outcome == 'failure' ||
+          steps.system_health.outcome == 'failure'
         run: |
           echo "One or more non-blocking steps failed this run — see logs above. Failing the job so it shows up as a failed run / triggers GitHub's failure notification."
           exit 1
