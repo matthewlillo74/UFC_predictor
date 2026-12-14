@@ -7,6 +7,22 @@ Format per entry: date, one-line summary, files touched, why, verification statu
 
 ---
 
+## 2026-12-14 — Made dashboard model factors human-readable and fixed stray HTML
+
+**What:** Updated [`dashboard/app.py`](dashboard/app.py) so the Key factors expander no
+longer exposes raw SHAP feature deltas such as `Age Vs Peak advantage (+0.260)`. When
+the underlying database facts are available, it now shows concrete comparisons for age,
+height, reach, career win rate, recent finish rate, strikes absorbed per minute, Elo,
+Elo-versus-peak, and UFC experience. It also summarizes recent form in plain language,
+including the last-three record and recent KO/TKO losses.
+
+The fight-card header no longer uses an HTML wrapper opened in one Streamlit render call
+and closed in another. That cross-call markup was the source of the literal `</DIV>` text
+appearing beneath the weight class.
+
+**Verified:** Dashboard Python compilation passed and `git diff --check` passed. No model
+or database behavior changed.
+
 ## 2026-12-14 — Reworked dashboard for fighter decision support
 
 **What:** Improved [`dashboard/app.py`](dashboard/app.py)'s Fighter Matchup Tool so

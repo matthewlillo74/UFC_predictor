@@ -289,9 +289,105 @@ def _render_fighter_profile(fighter, stats, as_of=None):
         )
 
 
+def _fighter_context(session, fighter, as_of=None):
+    """Load the concrete facts used to translate model factors for the UI."""
+    from src.database import EloRating, Fight, FighterStats
+
+    as_of = as_of or datetime.utcnow()
+    stats = (session.query(FighterStats)
+             .filter_by(fighter_id=fighter.id)
+             .order_by(FighterStats.as_of_date.desc(), FighterStats.id.desc())
+             .first())
+    recent = (session.query(Fight)
+              .filter(
+                  ((Fight.fighter_a_id == fighter.id) | (Fight.fighter_b_id == fighter.id)),
+                  Fight.finish_round.isnot(None),
+              )
+              .order_by(Fight.fight_date.desc(), Fight.id.desc())
+              .limit(5).all())
+    elo_rows = (session.query(EloRating)
+                .filter_by(fighter_id=fighter.id)
+                .order_by(EloRating.recorded_at.desc())
+                .all())
+    elo = elo_rows[0].rating if elo_rows else 1500
+    peak_elo = max((row.rating for row in elo_rows), default=elo)
+    age = _fighter_age(fighter, as_of)
+    return {
+        "fighter": fighter,
+        "stats": stats,
+        "recent": recent,
+        "elo": elo,
+        "peak_elo": peak_elo,
+        "age": float(age) if age != "N/A" else None,
+    }
+
+
+def _recent_form_sentence(name, context):
+    """Summarize recent results in terms a reader can interpret quickly."""
+    recent = context.get("recent", [])
+    if not recent:
+        return f"{name} has no completed fight history in the database."
+    fighter_id = context["fighter"].id
+    wins = losses = 0
+    ko_losses = 0
+    for fight in recent[:3]:
+        if fight.winner_id == fighter_id:
+            wins += 1
+        elif fight.winner_id is not None:
+            losses += 1
+            if "KO" in (fight.method or "").upper() or "TKO" in (fight.method or "").upper():
+                ko_losses += 1
+    result = f"{name} is {wins}-{losses} in the last {min(3, len(recent))} fights"
+    if ko_losses:
+        result += f", including {ko_losses} KO/TKO loss{'es' if ko_losses != 1 else ''}"
+    return result + "."
+
+
+def _humanize_factor(factor, fighter_name, other_name, context, other_context):
+    """Replace SHAP shorthand with concrete matchup facts."""
+    label = factor.split(" advantage", 1)[0].lower()
+    stats = context.get("stats")
+    other_stats = other_context.get("stats")
+
+    if "age" in label:
+        age = context.get("age")
+        other_age = other_context.get("age")
+        if age is not None and other_age is not None:
+            return f"{fighter_name} is {age:.1f} years old; {other_name} is {other_age:.1f}."
+    if "height" in label:
+        a = context["fighter"].height_cm
+        b = other_context["fighter"].height_cm
+        if a and b:
+            return f"{fighter_name} is {_fighter_height(a)}; {other_name} is {_fighter_height(b)}."
+    if "reach" in label:
+        a = context["fighter"].reach_cm
+        b = other_context["fighter"].reach_cm
+        if a and b:
+            return f"Reach: {fighter_name} {a / 2.54:.1f} in vs {other_name} {b / 2.54:.1f} in."
+    if "win rate" in label and stats and other_stats:
+        return f"Career win rate: {fighter_name} {(stats.win_rate or 0):.0%} vs {other_name} {(other_stats.win_rate or 0):.0%}."
+    if "recent finish rate" in label and stats and other_stats:
+        return f"Recent finish rate: {fighter_name} {(stats.recent_finish_rate or 0):.0%} vs {other_name} {(other_stats.recent_finish_rate or 0):.0%}."
+    if "durability" in label and stats and other_stats:
+        return (f"Strikes absorbed per minute: {fighter_name} {(stats.sapm or 0):.2f} vs "
+                f"{other_name} {(other_stats.sapm or 0):.2f}; lower is generally better.")
+    if "elo vs peak" in label:
+        return (f"Current Elo: {fighter_name} {context['elo']:.0f} vs career peak {context['peak_elo']:.0f}; "
+                f"{other_name} is {other_context['elo']:.0f} vs peak {other_context['peak_elo']:.0f}.")
+    if "uncertainty" in label:
+        fights = (stats.ufc_fights if stats else 0) or 0
+        other_fights = (other_stats.ufc_fights if other_stats else 0) or 0
+        return f"UFC experience: {fighter_name} {fights} fights vs {other_name} {other_fights}; fewer fights means more uncertainty."
+    if label.startswith("elo"):
+        return f"Elo rating: {fighter_name} {context['elo']:.0f} vs {other_name} {other_context['elo']:.0f}."
+    if "recent" in label or "momentum" in label:
+        return _recent_form_sentence(fighter_name, context)
+    return f"The model sees an advantage for {fighter_name} in {label}."
+
+
 # ── Components ────────────────────────────────────────────────────────────────
 
-def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str = ""):
+def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str = "", fighter_context=None):
     """Render a single fight prediction card."""
     fa = pred_dict["fighter_a"]
     fb = pred_dict["fighter_b"]
@@ -335,7 +431,6 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
 
     with st.container():
         st.markdown(f"""
-        <div class="fight-card">
             <div style="color:#888;font-size:0.75rem;text-transform:uppercase;
                         letter-spacing:0.1em;margin-bottom:0.5rem">
                 {weight_class}
@@ -476,21 +571,26 @@ def render_fight_card(pred_dict: dict, odds_data: dict = None, weight_class: str
             col_fa, col_fb = st.columns(2)
             factors_a = explanation.get(f"factors_favoring_{fa}", [])
             factors_b = explanation.get(f"factors_favoring_{fb}", [])
+            context_a = (fighter_context or {}).get(fa)
+            context_b = (fighter_context or {}).get(fb)
             with col_fa:
                 st.markdown(f"**{fa}**")
                 for f_ in factors_a[:5]:
-                    st.markdown(f"+ {f_}")
+                    text = (_humanize_factor(f_, fa, fb, context_a, context_b)
+                            if context_a and context_b else f_)
+                    st.markdown(f"+ {text}")
             with col_fb:
                 st.markdown(f"**{fb}**")
                 for f_ in factors_b[:5]:
-                    st.markdown(f"+ {f_}")
+                    text = (_humanize_factor(f_, fb, fa, context_b, context_a)
+                            if context_a and context_b else f_)
+                    st.markdown(f"+ {text}")
 
             if odds_data and abs(edge) > 0.01:
                 st.divider()
                 market_p = odds_data.get("fair_prob_a", 0.5)
                 st.markdown(f"**Betting edge ({fa}):** Model `{prob_a:.1%}` vs Market `{market_p:.1%}` → `{edge:+.1%}`")
 
-        st.markdown("</div>", unsafe_allow_html=True)
 
 
 # ── Pages ─────────────────────────────────────────────────────────────────────
@@ -569,7 +669,13 @@ def page_upcoming_event(session, odds_lookup: dict):
                                 fight_odds = ov
                                 break
 
-                predictions.append((pred, fight_odds, f.get("weight_class", "")))
+                predictions.append((
+                    pred,
+                    fight_odds,
+                    f.get("weight_class", ""),
+                    {fa.name: _fighter_context(session, fa, fight_date),
+                     fb.name: _fighter_context(session, fb, fight_date)},
+                ))
             except Exception as e:
                 st.warning(f"Could not predict {f.get('fighter_a_name')} vs {f.get('fighter_b_name')}: {e}")
 
@@ -580,7 +686,7 @@ def page_upcoming_event(session, odds_lookup: dict):
     # Value picks summary banner
     from src.betting.value_detector import classify_value
     value_picks = []
-    for p, o, w in predictions:
+    for p, o, w, _ in predictions:
         if not o:
             continue
         ca = classify_value(p["prob_fighter_a"], o.get("fair_prob_a", 0.5), o.get("odds_a"), min_edge=0.07)
@@ -607,8 +713,8 @@ def page_upcoming_event(session, odds_lookup: dict):
         st.markdown("")
 
     # Fight cards
-    for pred, odds, wc in predictions:
-        render_fight_card(pred, odds, wc)
+    for pred, odds, wc, fighter_context in predictions:
+        render_fight_card(pred, odds, wc, fighter_context)
 
 
 def page_fighter_compare(session):
@@ -664,7 +770,11 @@ def page_fighter_compare(session):
 
         if pred:
             st.divider()
-            render_fight_card(pred, weight_class="Simulated Matchup")
+            matchup_context = {
+                fa_obj.name: _fighter_context(session, fa_obj) if fa_obj else None,
+                fb_obj.name: _fighter_context(session, fb_obj) if fb_obj else None,
+            }
+            render_fight_card(pred, weight_class="Simulated Matchup", fighter_context=matchup_context)
 
             # Elo comparison
             from src.database import EloRating
