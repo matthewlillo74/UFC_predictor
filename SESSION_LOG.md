@@ -1799,6 +1799,12 @@ exact event matches, 4 unique fighter-pair matches attached to another event, 0
 ambiguous matches, and 106 unmatched rows. The four cross-event rows are explicitly
 printed for review rather than automatically relinked.
 
+A second pass searched the generated prediction reports in `data/predictions/` and
+found report-file evidence for all 106 unmatched rows. This means they are potentially
+recoverable, but they still require a guarded restoration step because one historical
+fight row is also absent and the report text must be parsed into the original model
+probability fields without inventing values.
+
 The broader lookup sweep found the same event-scoping risk in odds capture. Updated the
 normal pipeline, shared [`odds_scraper.py`](src/ingestion/odds_scraper.py) storage, and
 [`maybe_capture_closing.py`](scripts/maybe_capture_closing.py) to select the newest

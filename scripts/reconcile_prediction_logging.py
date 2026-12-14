@@ -38,6 +38,16 @@ def build_report(session) -> dict:
         Fight, Prediction.fight_id == Fight.id
     ).join(Event, Fight.event_id == Event.id).all()
 
+    report_sources = {}
+    for report_path in PREDICTIONS_DIR.glob("*.txt"):
+        report_text = report_path.read_text(encoding="utf-8", errors="ignore")
+        for line in report_text.splitlines():
+            if line.startswith("MATCHUP: ") and " vs " in line[9:]:
+                fighter_a, fighter_b = line[9:].split(" vs ", 1)
+                report_sources.setdefault(pair_key(fighter_a, fighter_b), []).append(
+                    report_path.name
+                )
+
     exact = []
     cross_event = []
     unmatched = []
@@ -68,6 +78,7 @@ def build_report(session) -> dict:
             "fighter_a": fighter_a,
             "fighter_b": fighter_b,
             "candidates": candidates,
+            "report_files": report_sources.get(key, []),
         }
         if len(candidates) == 1:
             (exact if candidates[0]["event"] == event_name else cross_event).append(item)
@@ -88,6 +99,9 @@ def build_report(session) -> dict:
             "cross_event_unique_matches": len(cross_event),
             "ambiguous_fighter_pair_matches": len(ambiguous),
             "unmatched_rows": len(unmatched),
+            "unmatched_rows_backed_by_report": sum(
+                bool(item["report_files"]) for item in unmatched
+            ),
         },
     }
 
