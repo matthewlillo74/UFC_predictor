@@ -636,7 +636,7 @@ def page_fighter_compare(session):
     st.markdown("# ⚔️ Fighter Matchup Tool")
     st.markdown("Simulate any matchup — current or hypothetical")
 
-    from src.database import Fighter as FighterModel, FighterStats
+    from src.database import Fighter as FighterModel, FighterStats, Fight
     from src.ingestion.data_loader import normalize_name
 
     all_fighters = session.query(FighterModel).order_by(FighterModel.name).all()
@@ -728,6 +728,37 @@ def page_fighter_compare(session):
                     "These are the latest stored database snapshots. They are informational only; "
                     "your judgment is not recorded as a model feature or evaluation result."
                 )
+
+                st.markdown("### Recent completed fights")
+                recent_rows = []
+                for fighter in (fa_obj, fb_obj):
+                    recent_fights = (session.query(Fight)
+                                     .filter(
+                                         ((Fight.fighter_a_id == fighter.id) |
+                                          (Fight.fighter_b_id == fighter.id)),
+                                         Fight.finish_round.isnot(None),
+                                     )
+                                     .order_by(Fight.fight_date.desc(), Fight.id.desc())
+                                     .limit(5).all())
+                    for fight in recent_fights:
+                        opponent_id = (fight.fighter_b_id if fight.fighter_a_id == fighter.id
+                                       else fight.fighter_a_id)
+                        outcome = "Draw/NC" if fight.winner_id is None else (
+                            "Win" if fight.winner_id == fighter.id else "Loss"
+                        )
+                        recent_rows.append({
+                            "Fighter": fighter.name,
+                            "Date": fight.fight_date.date().isoformat() if fight.fight_date else "",
+                            "Opponent": session.get(FighterModel, opponent_id).name,
+                            "Result": outcome,
+                            "Method": fight.method or "",
+                            "Round": fight.finish_round,
+                            "Event": fight.event.name if fight.event else "",
+                        })
+                if recent_rows:
+                    st.dataframe(pd.DataFrame(recent_rows), hide_index=True, width="stretch")
+                else:
+                    st.info("No completed fight history is available for these fighters.")
         else:
             st.error("Could not find one or both fighters in the database")
 

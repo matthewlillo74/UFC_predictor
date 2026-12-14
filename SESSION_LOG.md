@@ -1775,3 +1775,16 @@ the current database/CSV before any repair is attempted.
 **Verified:** Audit remains read-only; Python compilation passed; all 23 tests pass;
 and the database integrity check remains clean. No historical prediction rows were
 rewritten.
+
+---
+
+## 2026-12-13 — Added recent-fight context to fighter comparison
+
+**What:** Extended the Fighter Matchup page in [`dashboard/app.py`](dashboard/app.py)
+with the last five completed fights for each selected fighter, including date,
+opponent, result, method, round, and event. This complements the date-stamped
+aggregate statistics and gives the user qualitative context for independent judgment.
+No schema changes were made, and the information remains display-only.
+
+**Verified:** Dashboard Python compilation passed, `git diff --check` passed, and all
+23 unit tests pass.
