@@ -43,6 +43,12 @@ from config import PREDICTIONS_DIR
 
 LIVE_LOG_PATH = PREDICTIONS_DIR / "live_accuracy.csv"
 
+
+def _configure_console_encoding() -> None:
+    """Keep Unicode report formatting usable on Windows cp1252 consoles."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 LOG_COLUMNS = [
     # Identity
     "event", "fight_date", "fighter_a", "fighter_b", "weight_class",
@@ -631,6 +637,7 @@ def print_report(session, last_n_events: int = None, show_clv: bool = False):
 
 
 def main():
+    _configure_console_encoding()
     parser = argparse.ArgumentParser()
     parser.add_argument("--event",  type=str, help="Event name to score")
     parser.add_argument("--report", action="store_true")

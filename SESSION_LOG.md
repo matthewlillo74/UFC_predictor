@@ -1835,3 +1835,26 @@ fight row itself is missing.
 **Verified:** Database integrity passes and all 26 unit tests pass. The recovery script
 was committed before applying the database change, and no cross-event or speculative
 rows were inserted.
+
+---
+
+## 2026-12-13 — Measured live performance and fixed Windows report output
+
+**What:** The live log now contains 348 fights across 30 events. Direct measurement from
+[`live_accuracy.csv`](data/predictions/live_accuracy.csv) shows 222/348 winner picks
+correct (63.8%), 155/348 method picks correct (44.5%), 186/348 round picks correct
+(53.4%), and 62/348 fully correct across all three dimensions (17.8%). Live winner
+calibration has Brier score 0.2324 and log loss 0.6570, better than the chronological
+rolling baseline of 0.2499 and 0.6975, but the 70–90% confidence bands are visibly
+overconfident. The model's method misses are dominated by predicting Decision when the
+actual result is KO/TKO or Submission.
+
+There are 207 rows with odds and 141 without. The report's `$10,681` flat-P&L figure is
+not verified sportsbook ROI: it uses the project's fair-probability payout simulation
+and incomplete odds coverage. It should not be treated as betting profit evidence.
+
+Fixed [`log_live_results.py`](scripts/log_live_results.py) to configure UTF-8 output on
+Windows, where the Unicode report previously crashed under cp1252.
+
+**Verified:** The full live report runs successfully, database integrity passes, and all
+26 unit tests pass.
