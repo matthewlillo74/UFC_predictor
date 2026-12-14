@@ -78,6 +78,11 @@ jobs:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: python scripts/run_pipeline.py
 
+      - name: Repair incomplete historical events
+        id: repair_incomplete
+        run: python scripts/repair_incomplete_events.py --apply
+        continue-on-error: true
+
       - name: Compute style vulnerability
         id: style_vuln
         run: python scripts/compute_style_vulnerability.py
@@ -127,6 +132,7 @@ jobs:
       - name: Fail the job if anything errored (restores GitHub's default failure email)
         if: |
           steps.post_event.outcome == 'failure' ||
+          steps.repair_incomplete.outcome == 'failure' ||
           steps.style_vuln.outcome == 'failure' ||
           steps.integrity_check.outcome == 'failure' ||
           steps.email_report.outcome == 'failure'

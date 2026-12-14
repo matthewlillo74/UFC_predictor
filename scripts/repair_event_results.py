@@ -24,6 +24,21 @@ from src.ingestion.data_loader import normalize_name, _load_fight
 from src.ingestion.fight_scraper import get_event_fights
 
 
+def is_resolved(fight) -> bool:
+    """Return whether a fight has any recorded completion result."""
+    return fight.winner_id is not None or fight.finish_round is not None
+
+
+def stale_unresolved_rows(fights, matched_ids: set[int]) -> list:
+    """Find unresolved DB rows not represented by the verified live card."""
+    return [
+        fight for fight in fights
+        if fight.id not in matched_ids
+        and fight.winner_id is None
+        and fight.finish_round is None
+    ]
+
+
 def _find_fighter(session, name: str, url: str):
     if url:
         fighter = session.query(Fighter).filter_by(url=url).first()
@@ -126,7 +141,7 @@ def rebuild_unresolved_event(session, event: Event, apply: bool) -> int:
     """
     scraped = get_event_fights(event.url)
     existing = session.query(Fight).filter_by(event_id=event.id).all()
-    resolved = [fight for fight in existing if fight.winner_id is not None or fight.finish_round is not None]
+    resolved = [fight for fight in existing if is_resolved(fight)]
     if resolved:
         logger.error(
             f"Refusing --rebuild-unresolved for Event {event.id}: "
@@ -192,12 +207,9 @@ def main() -> int:
         return 1
 
     matched_ids = {match["fight"].id for match in matches}
-    stale_rows = [
-        fight for fight in session.query(Fight).filter_by(event_id=event.id).all()
-        if fight.id not in matched_ids
-        and fight.winner_id is None
-        and fight.finish_round is None
-    ]
+    stale_rows = stale_unresolved_rows(
+        session.query(Fight).filter_by(event_id=event.id).all(), matched_ids
+    )
     if stale_rows and not args.remove_stale:
         ids = ", ".join(str(fight.id) for fight in stale_rows)
         problems.append(
@@ -216,7 +228,7 @@ def main() -> int:
         fd = match["fd"]
         live_a = match["live_a"]
         live_b = match["live_b"]
-        if fight.winner_id is not None or fight.finish_round is not None:
+        if is_resolved(fight):
             # A repair run reconciles the complete live card, but most rows in
             # a partially broken event are already correct. Verify those rows
             # through reconcile_event() and leave them untouched; only repair

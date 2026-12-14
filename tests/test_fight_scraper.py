@@ -13,6 +13,7 @@ from src.ingestion.fight_scraper import (
 )
 from bs4 import BeautifulSoup
 from scripts import scrape_fight_stats
+from scripts.repair_event_results import is_resolved, stale_unresolved_rows
 
 
 CURRENT_CHALLENGE = '''
@@ -86,6 +87,19 @@ class FightScraperChallengeTests(unittest.TestCase):
         fetch.return_value = BeautifulSoup("<html><body></body></html>", "lxml")
         with self.assertRaises(ScrapeUnavailableError):
             get_event_fights("https://example.test/event")
+
+
+class RepairEventGuardTests(unittest.TestCase):
+    def test_is_resolved_accepts_winner_or_finish_round(self):
+        self.assertTrue(is_resolved(SimpleNamespace(winner_id=1, finish_round=None)))
+        self.assertTrue(is_resolved(SimpleNamespace(winner_id=None, finish_round=3)))
+        self.assertFalse(is_resolved(SimpleNamespace(winner_id=None, finish_round=None)))
+
+    def test_stale_unresolved_rows_excludes_live_matches_and_resolved_rows(self):
+        live = SimpleNamespace(id=10, winner_id=None, finish_round=None)
+        stale = SimpleNamespace(id=11, winner_id=None, finish_round=None)
+        resolved = SimpleNamespace(id=12, winner_id=99, finish_round=3)
+        self.assertEqual(stale_unresolved_rows([live, stale, resolved], {10}), [stale])
 
 
 if __name__ == "__main__":

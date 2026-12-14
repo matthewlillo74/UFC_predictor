@@ -1667,3 +1667,19 @@ matchups.
 now passes with zero duplicate or unresolved fights, and the repair script compiles. Event
 800 prediction history needs a separate reconstruction/evaluation pass because its old
 predictions belonged to invalid placeholder fight rows.
+
+---
+
+## 2026-12-13 — Added repair tests, automatic recovery, and CI checks
+
+**What:** Added unit coverage for resolved-fight detection and stale-row filtering in
+[`test_fight_scraper.py`](tests/test_fight_scraper.py). Added
+[`repair_incomplete_events.py`](scripts/repair_incomplete_events.py), which the daily
+workflow runs after the normal pipeline and before the integrity check. It repairs safe
+stale replacement rows, rebuilds entirely unresolved placeholder cards, and fails loudly
+on ambiguous mappings. Added [`tests.yml`](.github/workflows/tests.yml) to run unit tests,
+Python compilation, database integrity, and Docker-based actionlint on pushes and pull
+requests.
+
+**Verified:** 16 unit tests pass, compilation passes, all workflow YAML parses, the new
+repair sweep finds zero incomplete events, and the data-integrity check remains clean.
